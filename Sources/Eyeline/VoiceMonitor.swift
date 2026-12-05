@@ -25,11 +25,13 @@ final class VoiceMonitor {
     private(set) var running = false
     private(set) var displayName = "System Default"
     private(set) var lastError: String?
+    /// Latest RMS, published on the main actor. The audio thread never writes this.
+    private(set) var level: Double = 0
 
     private init() {}
 
     func currentRMS() -> Double {
-        Double(levels.get())
+        level
     }
 
     func microphones() -> [MicDevice] {
@@ -67,10 +69,9 @@ final class VoiceMonitor {
             throw VoiceMonitorError.noInput
         }
 
-        let box = levels
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            box.set(Self.rms(of: buffer))
-        }
+        // The tap runs on AVAudioEngine's realtime queue. Build it outside this
+        // main-actor method so the closure is not main-actor isolated.
+        input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.makeTap(levels: levels))
         tapInstalled = true
         engine.prepare()
         try engine.start()
@@ -78,6 +79,7 @@ final class VoiceMonitor {
     }
 
     func stop() {
+        running = false
         if tapInstalled {
             engine.inputNode.removeTap(onBus: 0)
             tapInstalled = false
@@ -86,8 +88,8 @@ final class VoiceMonitor {
             engine.stop()
         }
         engine.reset()
-        running = false
-        levels.set(0)
+        levels.reset()
+        level = 0
     }
 
     func restartIfRunning() {
@@ -119,6 +121,29 @@ final class VoiceMonitor {
         }
         displayName = microphones().first(where: { $0.id == uniqueID })?.name ?? "Microphone"
         return true
+    }
+
+    private func publishLevel(_ rms: Float) {
+        guard running else {
+            level = 0
+            return
+        }
+        level = Double(rms)
+    }
+
+    /// RMS is computed on the audio thread. Only a coalesced hop publishes it.
+    private nonisolated static func makeTap(levels: LevelBox) -> AVAudioNodeTapBlock {
+        let tap: AVAudioNodeTapBlock = { buffer, _ in
+            let rms = rms(of: buffer)
+            guard levels.store(rms) else { return }
+            DispatchQueue.main.async {
+                let snapshot = levels.takeForPublish()
+                MainActor.assumeIsolated {
+                    VoiceMonitor.shared.publishLevel(snapshot)
+                }
+            }
+        }
+        return tap
     }
 
     private nonisolated static func rms(of buffer: AVAudioPCMBuffer) -> Float {
@@ -173,15 +198,29 @@ private final class LevelBox: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Float = 0
 
-    func set(_ newValue: Float) {
+    /// Stores the latest sample. Returns true when the caller should schedule one main-actor publish.
+    func store(_ newValue: Float) -> Bool {
         lock.lock()
         value = newValue
+        let schedule = !publishQueued
+        publishQueued = true
+        lock.unlock()
+        return schedule
+    }
+
+    func takeForPublish() -> Float {
+        lock.lock()
+        defer { lock.unlock() }
+        publishQueued = false
+        return value
+    }
+
+    func reset() {
+        lock.lock()
+        value = 0
+        publishQueued = false
         lock.unlock()
     }
 
-    func get() -> Float {
-        lock.lock()
-        defer { lock.unlock() }
-        return value
-    }
+    private var publishQueued = false
 }

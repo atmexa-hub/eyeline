@@ -4,6 +4,19 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct EditorView: View {
+    /// NSItemProvider calls this off the main thread. Decode there, then hop to import.
+    private nonisolated static func importDroppedFile(_ data: Data?, _: Error?) {
+        guard
+            let data,
+            let url = URL(dataRepresentation: data, relativeTo: nil)
+        else { return }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                AppModel.shared.scripts.importFile(at: url)
+            }
+        }
+    }
+
     @Environment(AppModel.self) private var model
     @State private var dropTargeted = false
 
@@ -50,15 +63,10 @@ struct EditorView: View {
         .background(CaptureShield(role: "editor"))
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
             guard let provider = providers.first else { return false }
-            _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
-                guard
-                    let data,
-                    let url = URL(dataRepresentation: data, relativeTo: nil)
-                else { return }
-                Task { @MainActor in
-                    AppModel.shared.scripts.importFile(at: url)
-                }
-            }
+            _ = provider.loadDataRepresentation(
+                forTypeIdentifier: UTType.fileURL.identifier,
+                completionHandler: Self.importDroppedFile
+            )
             return true
         }
         .overlay {

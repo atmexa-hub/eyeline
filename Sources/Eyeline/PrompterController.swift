@@ -40,11 +40,15 @@ final class PrompterController: NSObject, NSWindowDelegate {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
-            queue: .main
-        ) { _ in
-            MainActor.assumeIsolated {
-                PrompterController.instance?.syncTargets()
-            }
+            queue: .main,
+            using: Self.screenParametersChanged
+        )
+    }
+
+    /// NotificationCenter invokes this on the main queue. Keep it nonisolated so the call itself is not a main-actor hop.
+    private nonisolated static func screenParametersChanged(_: Notification) {
+        MainActor.assumeIsolated {
+            PrompterController.instance?.syncTargets()
         }
     }
 
