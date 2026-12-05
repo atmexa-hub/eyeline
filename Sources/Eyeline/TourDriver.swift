@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 
 /// Drives the existing screens for the screenshot workflow. It runs only when the
 /// process was launched with `--tour`, and it does not add any product UI.
@@ -14,6 +15,7 @@ final class TourDriver {
     var previewLevel: Double?
 
     private let directory = URL(fileURLWithPath: "/tmp/eyeline-tour", isDirectory: true)
+    private var settingsWindow: NSWindow?
 
     private init() {}
 
@@ -34,6 +36,7 @@ final class TourDriver {
         // Keep the microphone off for the whole tour so CI never waits on a permission dialog.
         AppModel.shared.settings.voiceEnabled = false
         AppModel.shared.session.beginTourCountdown()
+        AppModel.shared.session.layoutGeneration &+= 1
         await mark("countdown", settle: 1.15, dwell: 2.4)
 
         AppModel.shared.session.beginTourLive(paused: true)
@@ -46,10 +49,13 @@ final class TourDriver {
         AppModel.shared.session.scroll.reset()
         AppModel.shared.settings.voiceEnabled = true
         previewLevel = 0.82
+        AppModel.shared.session.voiceLevel = 0.82
         AppModel.shared.session.setHovering(false)
+        AppModel.shared.session.layoutGeneration &+= 1
         await mark("voice-beam", settle: 0.9, dwell: 2.4)
 
         AppModel.shared.session.setHovering(true)
+        AppModel.shared.session.layoutGeneration &+= 1
         await mark("hover-controls", settle: 0.7, dwell: 2.4)
 
         previewLevel = nil
@@ -65,19 +71,18 @@ final class TourDriver {
         AppModel.shared.session.stop(restoreEditor: true)
         await mark("editor-cues", settle: 1.5, dwell: 2.4)
 
-        settingsTab = 0
-        AppModel.shared.showSettings()
-        await mark("settings-prompter", settle: 0.9, dwell: 2.2)
-        settingsTab = 1
+        // The SwiftUI Settings scene did not come forward under the CI window
+        // server. Host the same SettingsView so each tab can be photographed.
+        showSettings(tab: 0)
+        await mark("settings-prompter", settle: 0.8, dwell: 2.2)
+        showSettings(tab: 1)
         await mark("settings-voice", settle: 0.45, dwell: 2.2)
-        settingsTab = 2
+        showSettings(tab: 2)
         await mark("settings-shortcuts", settle: 0.45, dwell: 2.2)
-        settingsTab = 3
+        showSettings(tab: 3)
         await mark("settings-privacy", settle: 0.45, dwell: 2.2)
+        settingsWindow?.orderOut(nil)
 
-        for window in NSApp.windows where window.identifier?.rawValue == "eyeline.settings" {
-            window.orderOut(nil)
-        }
         AppModel.shared.showEditor()
         await mark("menu-bar", settle: 0.4, dwell: 6.0)
 
@@ -122,6 +127,31 @@ final class TourDriver {
         editor \(editor.map { "\($0.frame)" } ?? "hidden")
         floating \(AppModel.shared.settings.floating)
         """
+    }
+
+    private func showSettings(tab: Int) {
+        settingsTab = tab
+        let host: NSHostingView<AnyView>
+        if let existing = settingsWindow?.contentView as? NSHostingView<AnyView> {
+            host = existing
+        } else {
+            host = NSHostingView(rootView: AnyView(SettingsView().environment(AppModel.shared)))
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 580, height: 500),
+                styleMask: [.titled, .closable],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = "Settings"
+            window.contentView = host
+            window.isReleasedWhenClosed = false
+            window.level = .floating
+            window.center()
+            CaptureVisibility.apply(to: window)
+            settingsWindow = window
+        }
+        settingsWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
     }
 
     private func pause(_ seconds: Double) async {

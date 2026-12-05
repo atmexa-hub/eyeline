@@ -43,6 +43,13 @@ struct PrompterScreen: View {
         .clipShape(shape)
         .animation(.spring(response: 0.38, dampingFraction: 0.82), value: session.hovering)
         .animation(.spring(response: 0.38, dampingFraction: 0.8), value: session.countdownValue)
+        .transaction { transaction in
+            // The tour captures settled states. Leaving SwiftUI transitions at their
+            // insertion opacity hid the countdown and the hover controls on CI.
+            if TourDriver.shared.active {
+                transaction.disablesAnimations = true
+            }
+        }
         .preference(key: ViewportKey.self, value: geo.size)
         }
         .onPreferenceChange(ViewportKey.self) { size in
