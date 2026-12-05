@@ -197,6 +197,28 @@ struct HUDBackground: NSViewRepresentable {
     }
 }
 
+enum CaptureVisibility {
+    /// Screenshots and screen recording can see the windows only when this is set.
+    /// Normal launches stay hidden from capture.
+    static var allowsCapture: Bool {
+        ProcessInfo.processInfo.environment["EYELINE_CAPTURE_VISIBLE"] == "1"
+    }
+
+    static var sharingType: NSWindow.SharingType {
+        allowsCapture ? .readOnly : .none
+    }
+
+    static func apply(to window: NSWindow) {
+        window.sharingType = sharingType
+    }
+
+    static func applyToAllWindows() {
+        for window in NSApp.windows {
+            window.sharingType = sharingType
+        }
+    }
+}
+
 struct CaptureShield: NSViewRepresentable {
     var role: String
 
@@ -222,7 +244,7 @@ final class ShieldView: NSView {
 
     func apply() {
         guard let window else { return }
-        window.sharingType = .none
+        CaptureVisibility.apply(to: window)
         if !role.isEmpty {
             window.identifier = NSUserInterfaceItemIdentifier("eyeline.\(role)")
         }

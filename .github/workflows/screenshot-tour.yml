@@ -1,0 +1,25 @@
+name: Screenshot tour
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  tour:
+    runs-on: macos-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Build Eyeline.app
+        run: bash scripts/build-dmg.sh
+
+      - name: Capture tour
+        run: bash scripts/capture-tour.sh
+
+      - name: Upload tour screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: tour-screenshots
+          path: dist/tour/
+          if-no-files-found: error

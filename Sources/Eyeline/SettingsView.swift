@@ -8,19 +8,38 @@ struct SettingsView: View {
     @State private var devices: [MicDevice] = []
     @State private var previewing = false
 
+    @State private var tab = 0
+
     var body: some View {
-        TabView {
+        TabView(selection: tabSelection) {
             prompter
                 .tabItem { Label("Prompter", systemImage: "rectangle.topthird.inset.filled") }
+                .tag(0)
             voice
                 .tabItem { Label("Voice", systemImage: "waveform") }
+                .tag(1)
             shortcuts
                 .tabItem { Label("Shortcuts", systemImage: "keyboard") }
+                .tag(2)
             privacy
                 .tabItem { Label("Privacy", systemImage: "lock") }
+                .tag(3)
         }
         .frame(width: 560, height: 460)
         .background(CaptureShield(role: "settings"))
+    }
+
+    /// Normal use keeps the first tab selected. `--tour` can point this at each tab.
+    private var tabSelection: Binding<Int> {
+        Binding(
+            get: {
+                if TourDriver.shared.active {
+                    return TourDriver.shared.settingsTab
+                }
+                return tab
+            },
+            set: { tab = $0 }
+        )
     }
 
     private var prompter: some View {

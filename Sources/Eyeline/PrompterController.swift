@@ -288,7 +288,7 @@ final class PrompterController: NSObject, NSWindowDelegate {
         created.isOpaque = false
         created.backgroundColor = .clear
         created.hasShadow = false
-        created.sharingType = .none
+        CaptureVisibility.apply(to: created)
         created.isMovable = false
         created.acceptsMouseMovedEvents = true
         created.titleVisibility = .hidden
@@ -318,7 +318,7 @@ final class PrompterController: NSObject, NSWindowDelegate {
         panel.isMovableByWindowBackground = floating
         panel.isMovable = floating
         panel.hasShadow = floating
-        panel.sharingType = .none
+        CaptureVisibility.apply(to: panel)
         panel.invalidateShadow()
     }
 

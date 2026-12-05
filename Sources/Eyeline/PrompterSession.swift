@@ -157,6 +157,39 @@ final class PrompterSession {
         moveCue(by: -1)
     }
 
+    /// Tour-only. Shows the countdown panel and does not start the countdown timer or the microphone.
+    func beginTourCountdown() {
+        generation += 1
+        scroll.reset()
+        latchedPause = false
+        hovering = false
+        silenceHint = nil
+        voiceDenied = false
+        voiceGateOpen = false
+        voiceLevel = 0
+        smoothedLevel = 0
+        phase = .countdown(3)
+        PrompterController.shared.presentationBegan()
+    }
+
+    /// Tour-only. Opens the live panel without requesting microphone permission.
+    func beginTourLive(paused: Bool) {
+        generation += 1
+        hovering = false
+        silenceHint = nil
+        voiceDenied = false
+        voiceGateOpen = false
+        latchedPause = paused
+        if paused { scroll.velocity = 0 }
+        phase = .live
+        PrompterController.shared.syncTargets()
+    }
+
+    func setTourPaused(_ paused: Bool) {
+        latchedPause = paused
+        if paused { scroll.velocity = 0 }
+    }
+
     func setHovering(_ value: Bool) {
         hovering = value
         if value {
@@ -195,7 +228,9 @@ final class PrompterSession {
     func tick(dt: Double) {
         let settings = AppModel.shared.settings
         let raw: Double
-        if VoiceMonitor.shared.running {
+        if TourDriver.shared.active, let preview = TourDriver.shared.previewLevel {
+            raw = preview
+        } else if VoiceMonitor.shared.running {
             raw = normalizedVoiceLevel(rms: VoiceMonitor.shared.currentRMS(), gainBoost: settings.gainBoost)
         } else {
             raw = 0

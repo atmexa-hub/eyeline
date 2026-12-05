@@ -95,6 +95,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         _ = PrompterController.shared
         GlobalShortcuts.shared.install()
+        if ProcessInfo.processInfo.arguments.contains("--tour") {
+            TourDriver.shared.run()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
