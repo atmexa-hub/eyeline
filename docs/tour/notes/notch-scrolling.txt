@@ -1,0 +1,5 @@
+state notch-scrolling
+screen 0 frame (0.0, 0.0, 1024.0, 768.0) visible (0.0, 60.0, 1024.0, 677.0) menuBar 31.0 no auxiliary top areas, so the panel is notchless
+prompter (172.0, 468.0, 680.0, 300.0)
+editor (0.0, 63.0, 1024.0, 674.0)
+floating false
