@@ -1,0 +1,337 @@
+import EyelineCore
+import Foundation
+import Observation
+#if canImport(Darwin)
+import Darwin
+#endif
+
+struct SilenceHint: Equatable {
+    var message: String
+    var offerSettings: Bool
+    var offerPrivacy: Bool
+}
+
+@MainActor
+@Observable
+final class PrompterSession {
+    enum Phase: Equatable {
+        case idle
+        case countdown(Int)
+        case live
+    }
+
+    var phase: Phase = .idle
+    var hovering = false
+    var latchedPause = false
+    var voiceLevel: Double = 0
+    var voiceGateOpen = false
+    var silenceHint: SilenceHint?
+    var scroll = ScrollModel()
+    var topRadius: Double = 18
+    var bottomRadius: Double = 32
+    var readingInset: Double = 40
+    var viewportHeight: Double = 300
+    var contentWidth: Double = 600
+    var linePositions: [Int: Double] = [:]
+    var currentCueID: Int?
+    var layoutGeneration = 0
+
+    private var gate = VoiceGate()
+    private var smoothedLevel: Double = 0
+    private var generation = 0
+    private var silenceClock: Double = 0
+    private var heardSpeech = false
+    private var voiceDenied = false
+    private var manualHold: Double = 0
+    private var cachedKey = ""
+    private var cachedParse = ParsedScript(lines: [], cues: [])
+    private var pendingCueID: Int?
+
+    var isPresenting: Bool { phase != .idle }
+
+    var countdownValue: Int? {
+        if case .countdown(let value) = phase { return value }
+        return nil
+    }
+
+    func currentParse() -> ParsedScript {
+        let script = AppModel.shared.scripts.selected
+        let key = "\(script?.id.uuidString ?? "")\u{0}\(script?.body ?? "")"
+        if key != cachedKey {
+            cachedKey = key
+            cachedParse = ScriptMarkup.parse(script?.body ?? "")
+            layoutGeneration &+= 1
+        }
+        return cachedParse
+    }
+
+    func toggle() {
+        if phase == .idle {
+            start()
+        } else {
+            stop()
+        }
+    }
+
+    func start() {
+        guard phase == .idle else { return }
+        let store = AppModel.shared.scripts
+        if store.selected == nil {
+            if store.scripts.isEmpty {
+                store.newScript()
+            } else {
+                store.selectedID = store.scripts.first?.id
+            }
+        }
+        generation += 1
+        let token = generation
+        scroll.reset()
+        latchedPause = false
+        hovering = false
+        heardSpeech = false
+        silenceClock = 0
+        silenceHint = nil
+        voiceDenied = false
+        voiceGateOpen = false
+        gate = VoiceGate()
+        smoothedLevel = 0
+        voiceLevel = 0
+        pendingCueID = nil
+        currentCueID = currentParse().cues.first?.id
+        let countdown = AppModel.shared.settings.countdownEnabled
+        phase = countdown ? .countdown(3) : .live
+        PrompterController.instance?.presentationBegan()
+        if countdown {
+            Task { await countDown(token: token) }
+        } else {
+            beginLive()
+        }
+    }
+
+    func stop(restoreEditor: Bool = true) {
+        guard phase != .idle else {
+            if restoreEditor { AppModel.shared.showEditor() }
+            return
+        }
+        generation += 1
+        phase = .idle
+        latchedPause = false
+        hovering = false
+        silenceHint = nil
+        voiceGateOpen = false
+        VoiceMonitor.shared.stop()
+        PrompterController.instance?.presentationEnded()
+        if restoreEditor {
+            AppModel.shared.showEditor()
+        }
+    }
+
+    func pauseOrResume() {
+        switch phase {
+        case .idle:
+            start()
+        case .countdown:
+            generation += 1
+            beginLive()
+        case .live:
+            latchedPause.toggle()
+            if latchedPause {
+                scroll.velocity = 0
+            }
+        }
+    }
+
+    func faster() {
+        AppModel.shared.settings.speed = SpeedSteps.next(after: AppModel.shared.settings.speed)
+    }
+
+    func slower() {
+        AppModel.shared.settings.speed = SpeedSteps.previous(before: AppModel.shared.settings.speed)
+    }
+
+    func nextCue() {
+        moveCue(by: 1)
+    }
+
+    func previousCue() {
+        moveCue(by: -1)
+    }
+
+    func setHovering(_ value: Bool) {
+        hovering = value
+        if value {
+            scroll.velocity = 0
+        }
+    }
+
+    func noteWheel(delta: Double, ended: Bool) {
+        guard phase == .live else { return }
+        scroll.drag(by: delta)
+        if ended {
+            scroll.endDrag()
+            manualHold = 0.40
+        } else {
+            manualHold = 0.45
+        }
+    }
+
+    func focusCue(_ cue: Cue) {
+        AppModel.shared.scripts.reveal(utf16: cue.utf16Offset)
+        currentCueID = cue.id
+        guard phase == .live else { return }
+        if let y = linePositions[cue.id] {
+            scroll.jump(to: max(0, y - readingInset))
+            pendingCueID = nil
+        } else {
+            pendingCueID = cue.id
+        }
+    }
+
+    func updatePositions(_ positions: [Int: Double]) {
+        guard positions != linePositions else { return }
+        linePositions = positions
+    }
+
+    func tick(dt: Double) {
+        let settings = AppModel.shared.settings
+        let raw: Double
+        if VoiceMonitor.shared.running {
+            raw = normalizedVoiceLevel(rms: VoiceMonitor.shared.currentRMS(), gainBoost: settings.gainBoost)
+        } else {
+            raw = 0
+        }
+        let tau = raw > smoothedLevel ? 0.03 : 0.14
+        let blend = dt <= 0 ? 1 : (1 - exp(-dt / tau))
+        smoothedLevel += (raw - smoothedLevel) * blend
+        voiceLevel = min(max(smoothedLevel, 0), 1)
+
+        let driving = settings.voiceEnabled && VoiceMonitor.shared.running && !voiceDenied
+        if driving {
+            let threshold = voiceThreshold(sensitivity: settings.sensitivity)
+            voiceGateOpen = gate.update(level: voiceLevel, threshold: threshold, dt: dt)
+            if voiceGateOpen {
+                heardSpeech = true
+                silenceClock = 0
+                if silenceHint?.offerPrivacy == false {
+                    silenceHint = nil
+                }
+            } else if phase == .live, !heardSpeech, silenceHint == nil {
+                silenceClock += max(dt, 0)
+                if silenceClock > 6 {
+                    silenceHint = SilenceHint(
+                        message: "No audio from \(VoiceMonitor.shared.displayName).",
+                        offerSettings: true,
+                        offerPrivacy: false
+                    )
+                }
+            }
+        } else {
+            voiceGateOpen = false
+        }
+
+        if hovering || latchedPause {
+            scroll.velocity = 0
+        }
+        if manualHold > 0 {
+            manualHold = max(0, manualHold - dt)
+        }
+
+        let speed = desiredSpeed(settings: settings)
+        scroll.viewportHeight = viewportHeight
+        scroll.tick(dt: dt, desiredSpeed: speed, settleOverscroll: !scroll.dragging)
+        if settings.loopScript, scroll.atEnd, speed > 0, !scroll.dragging, scroll.cueTarget == nil {
+            scroll.offset = 0
+        }
+        resolvePendingCue()
+        updateCurrentCue()
+    }
+
+    private func beginLive() {
+        phase = .live
+        PrompterController.instance?.syncTargets()
+        guard AppModel.shared.settings.voiceEnabled else { return }
+        Task { await armVoice() }
+    }
+
+    private func armVoice() async {
+        let allowed = await VoiceMonitor.shared.prepare()
+        guard phase == .live else {
+            VoiceMonitor.shared.stop()
+            return
+        }
+        if !allowed {
+            voiceDenied = true
+            silenceHint = SilenceHint(
+                message: "Microphone access is off, so the script scrolls on a timer.",
+                offerSettings: false,
+                offerPrivacy: true
+            )
+            return
+        }
+        do {
+            try VoiceMonitor.shared.start()
+            if let note = VoiceMonitor.shared.lastError {
+                silenceHint = SilenceHint(message: note, offerSettings: true, offerPrivacy: false)
+            }
+        } catch {
+            voiceDenied = true
+            silenceHint = SilenceHint(
+                message: "The microphone didn’t start. The script scrolls on a timer.",
+                offerSettings: true,
+                offerPrivacy: false
+            )
+        }
+    }
+
+    private func countDown(token: Int) async {
+        for value in [3, 2, 1] {
+            if generation != token || phase == .idle { return }
+            phase = .countdown(value)
+            PrompterController.instance?.syncTargets()
+            try? await Task.sleep(nanoseconds: 700_000_000)
+        }
+        if generation != token || phase == .idle { return }
+        beginLive()
+    }
+
+    private func desiredSpeed(settings: PrompterSettings) -> Double {
+        guard phase == .live else { return 0 }
+        if hovering || latchedPause || scroll.dragging || manualHold > 0 { return 0 }
+        if settings.voiceEnabled && !voiceDenied {
+            if VoiceMonitor.shared.running {
+                return voiceGateOpen ? settings.speed : 0
+            }
+            // Keep still while the microphone starts. After it fails, fall through to a timer.
+            if silenceHint == nil { return 0 }
+        }
+        return settings.speed
+    }
+
+    private func moveCue(by delta: Int) {
+        let cues = currentParse().cues
+        guard !cues.isEmpty else { return }
+        let currentIndex = cues.firstIndex(where: { $0.id == currentCueID }) ?? (delta > 0 ? -1 : 0)
+        let nextIndex = min(max(currentIndex + delta, 0), cues.count - 1)
+        focusCue(cues[nextIndex])
+    }
+
+    private func resolvePendingCue() {
+        guard let pendingCueID, let y = linePositions[pendingCueID] else { return }
+        scroll.jump(to: max(0, y - readingInset))
+        currentCueID = pendingCueID
+        self.pendingCueID = nil
+    }
+
+    private func updateCurrentCue() {
+        guard pendingCueID == nil else { return }
+        let marker = scroll.displayOffset + readingInset + 6
+        var current: Int?
+        for cue in currentParse().cues {
+            guard let y = linePositions[cue.id] else { continue }
+            if y <= marker {
+                current = cue.id
+            }
+        }
+        currentCueID = current ?? currentParse().cues.first?.id
+    }
+}

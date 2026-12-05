@@ -1,0 +1,10 @@
+.build/
+dist/
+*.dmg
+*.icns
+.DS_Store
+.swiftpm/
+xcuserdata/
+DerivedData/
+*.dSYM
+/opt/
