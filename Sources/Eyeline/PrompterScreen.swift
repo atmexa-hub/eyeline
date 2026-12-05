@@ -227,7 +227,7 @@ struct PrompterScreen: View {
     }
 }
 
-private struct ScriptCanvas: View, Equatable {
+private struct ScriptCanvas: View, @MainActor Equatable {
     var token: Int
     var lines: [ScriptLine]
     var settings: PrompterSettings
@@ -307,7 +307,7 @@ private struct ScriptCanvas: View, Equatable {
 }
 
 private struct ViewportKey: PreferenceKey {
-    static var defaultValue: CGSize = .zero
+    static let defaultValue: CGSize = .zero
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
         let next = nextValue()
         if next.width > 0 { value = next }
@@ -315,14 +315,14 @@ private struct ViewportKey: PreferenceKey {
 }
 
 private struct ContentHeightKey: PreferenceKey {
-    static var defaultValue: Double = 0
+    static let defaultValue: Double = 0
     static func reduce(value: inout Double, nextValue: () -> Double) {
         value = max(value, nextValue())
     }
 }
 
 private struct LinePositionsKey: PreferenceKey {
-    static var defaultValue: [Int: CGFloat] = [:]
+    static let defaultValue: [Int: CGFloat] = [:]
     static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
         value.merge(nextValue(), uniquingKeysWith: { $1 })
     }
