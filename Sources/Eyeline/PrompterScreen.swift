@@ -384,7 +384,7 @@ private struct VoiceBeam: View {
     }
 }
 
-extension RGBColor {
+extension PromptColor {
     var color: Color {
         Color(red: red, green: green, blue: blue)
     }

@@ -201,19 +201,19 @@ struct SettingsView: View {
     private var textColorBinding: Binding<Color> {
         Binding(
             get: { model.settings.textColor.color },
-            set: { model.settings.textColor = RGBColor($0) }
+            set: { model.settings.textColor = PromptColor($0) }
         )
     }
 
     private var beamColorBinding: Binding<Color> {
         Binding(
             get: { model.settings.beamColor.color },
-            set: { model.settings.beamColor = RGBColor($0) }
+            set: { model.settings.beamColor = PromptColor($0) }
         )
     }
 
-    private func colorSwatches(selection: Binding<RGBColor>) -> some View {
-        let swatches: [RGBColor] = [.paper, .mist, .amber, .lens]
+    private func colorSwatches(selection: Binding<PromptColor>) -> some View {
+        let swatches: [PromptColor] = [.paper, .mist, .amber, .lens]
         return HStack(spacing: 6) {
             ForEach(Array(swatches.enumerated()), id: \.offset) { _, swatch in
                 Button {

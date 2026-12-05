@@ -5,7 +5,7 @@ public enum ScriptAlignment: String, Codable, Equatable, Sendable, CaseIterable 
     case leading
 }
 
-public struct RGBColor: Codable, Equatable, Sendable {
+public struct PromptColor: Codable, Equatable, Sendable {
     public var red: Double
     public var green: Double
     public var blue: Double
@@ -16,18 +16,18 @@ public struct RGBColor: Codable, Equatable, Sendable {
         self.blue = min(max(blue, 0), 1)
     }
 
-    public static let paper = RGBColor(red: 0.96, green: 0.96, blue: 0.97)
-    public static let mist = RGBColor(red: 0.78, green: 0.80, blue: 0.84)
-    public static let amber = RGBColor(red: 1.0, green: 0.78, blue: 0.42)
-    public static let lens = RGBColor(red: 0.47, green: 0.64, blue: 1.0)
+    public static let paper = PromptColor(red: 0.96, green: 0.96, blue: 0.97)
+    public static let mist = PromptColor(red: 0.78, green: 0.80, blue: 0.84)
+    public static let amber = PromptColor(red: 1.0, green: 0.78, blue: 0.42)
+    public static let lens = PromptColor(red: 0.47, green: 0.64, blue: 1.0)
 }
 
 public struct PrompterSettings: Codable, Equatable, Sendable {
     public var width: Double
     public var height: Double
     public var textSize: Double
-    public var textColor: RGBColor
-    public var beamColor: RGBColor
+    public var textColor: PromptColor
+    public var beamColor: PromptColor
     public var speed: Double
     public var voiceEnabled: Bool
     public var sensitivity: Double
@@ -46,8 +46,8 @@ public struct PrompterSettings: Codable, Equatable, Sendable {
         width: Double = 680,
         height: Double = 300,
         textSize: Double = 32,
-        textColor: RGBColor = .paper,
-        beamColor: RGBColor = .lens,
+        textColor: PromptColor = .paper,
+        beamColor: PromptColor = .lens,
         speed: Double = SpeedSteps.default,
         voiceEnabled: Bool = true,
         sensitivity: Double = 0.55,
