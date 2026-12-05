@@ -13,6 +13,8 @@ final class TourDriver {
     var settingsTab = 0
     /// When set during a tour, the voice beam follows this level instead of the microphone.
     var previewLevel: Double?
+    /// Keeps a scripted hover from being cleared by a mouse-exit on the CI desktop.
+    var lockHover = false
 
     private let directory = URL(fileURLWithPath: "/tmp/eyeline-tour", isDirectory: true)
     private var settingsWindow: NSWindow?
@@ -54,9 +56,11 @@ final class TourDriver {
         AppModel.shared.session.layoutGeneration &+= 1
         await mark("voice-beam", settle: 0.9, dwell: 2.4)
 
+        lockHover = true
         AppModel.shared.session.setHovering(true)
         AppModel.shared.session.layoutGeneration &+= 1
         await mark("hover-controls", settle: 0.7, dwell: 2.4)
+        lockHover = false
 
         previewLevel = nil
         AppModel.shared.settings.voiceEnabled = false
@@ -137,7 +141,7 @@ final class TourDriver {
         } else {
             host = NSHostingView(rootView: AnyView(SettingsView().environment(AppModel.shared)))
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 580, height: 500),
+                contentRect: NSRect(x: 0, y: 0, width: 580, height: 620),
                 styleMask: [.titled, .closable],
                 backing: .buffered,
                 defer: false

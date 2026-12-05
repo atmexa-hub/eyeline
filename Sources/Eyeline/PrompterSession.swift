@@ -24,6 +24,11 @@ final class PrompterSession {
     var hovering = false
     var latchedPause = false
     var voiceLevel: Double = 0
+    /// Speaking aura. Snaps up with the voice and decays quickly back to silence.
+    var glowLevel: Double = 0
+    var paintGeneration: Int = 0
+    var panelWidth: Double = 0
+    var panelHeight: Double = 0
     var voiceGateOpen = false
     var silenceHint: SilenceHint?
     var scroll = ScrollModel()
@@ -191,6 +196,7 @@ final class PrompterSession {
     }
 
     func setHovering(_ value: Bool) {
+        if !value, TourDriver.shared.lockHover { return }
         hovering = value
         if value {
             scroll.velocity = 0
@@ -226,6 +232,7 @@ final class PrompterSession {
     }
 
     func tick(dt: Double) {
+        paintGeneration &+= 1
         let settings = AppModel.shared.settings
         let raw: Double
         if TourDriver.shared.active, let preview = TourDriver.shared.previewLevel {
@@ -239,6 +246,13 @@ final class PrompterSession {
         let blend = dt <= 0 ? 1 : (1 - exp(-dt / tau))
         smoothedLevel += (raw - smoothedLevel) * blend
         voiceLevel = min(max(smoothedLevel, 0), 1)
+        if raw >= glowLevel {
+            glowLevel = raw
+        } else {
+            let decay = 1 - exp(-dt / 0.11)
+            glowLevel += (raw - glowLevel) * decay
+            if glowLevel < 0.012 { glowLevel = 0 }
+        }
 
         let driving = settings.voiceEnabled && VoiceMonitor.shared.running && !voiceDenied
         if driving {

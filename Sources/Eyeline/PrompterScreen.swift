@@ -7,50 +7,21 @@ struct PrompterScreen: View {
 
     var body: some View {
         let session = model.session
+        let _ = session.paintGeneration
         let settings = model.settings
         let parsed = session.currentParse()
         let shape = panelShape(session)
         GeometryReader { geo in
-        ZStack(alignment: .top) {
-            background(settings: settings, session: session, shape: shape)
-            scriptLayer(parsed: parsed, settings: settings, session: session)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .opacity(session.phase == .live ? 1 : 0)
-            if let value = session.countdownValue {
-                countdown(value)
-                    .transition(.scale(scale: 0.86).combined(with: .opacity))
+            let panel = panelSize(in: geo.size, session: session)
+            ZStack(alignment: .top) {
+                SpeakingGlow(level: session.glowLevel, panelWidth: panel.width, panelHeight: panel.height)
+                VStack(spacing: 0) {
+                    panelLayers(parsed: parsed, settings: settings, session: session, shape: shape, panel: panel)
+                    Spacer(minLength: 0)
+                }
             }
-            if settings.voiceEnabled, session.phase == .live {
-                VoiceBeam(level: session.voiceLevel, color: settings.beamColor.color)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, 10)
-                    .allowsHitTesting(false)
-            }
-            if let hint = session.silenceHint, session.phase == .live {
-                silenceHint(hint)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .padding(.top, session.readingInset + 8)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-            if session.hovering, session.phase == .live {
-                controls(settings: settings, session: session)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, 22)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
-            }
-        }
-        .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
-        .clipShape(shape)
-        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: session.hovering)
-        .animation(.spring(response: 0.38, dampingFraction: 0.8), value: session.countdownValue)
-        .transaction { transaction in
-            // The tour captures settled states. Leaving SwiftUI transitions at their
-            // insertion opacity hid the countdown and the hover controls on CI.
-            if TourDriver.shared.active {
-                transaction.disablesAnimations = true
-            }
-        }
-        .preference(key: ViewportKey.self, value: geo.size)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+            .preference(key: ViewportKey.self, value: panel)
         }
         .onPreferenceChange(ViewportKey.self) { size in
             guard size.width > 1, size.height > 1 else { return }
@@ -59,6 +30,56 @@ struct PrompterScreen: View {
             }
             if abs(session.contentWidth - Double(size.width)) > 0.5 {
                 session.contentWidth = Double(size.width)
+            }
+        }
+    }
+
+    private func panelSize(in container: CGSize, session: PrompterSession) -> CGSize {
+        let storedWidth = CGFloat(session.panelWidth)
+        let storedHeight = CGFloat(session.panelHeight)
+        guard storedWidth > 1, storedHeight > 1 else { return container }
+        return CGSize(
+            width: min(storedWidth, container.width),
+            height: min(storedHeight, container.height)
+        )
+    }
+
+    private func panelLayers(
+        parsed: ParsedScript,
+        settings: PrompterSettings,
+        session: PrompterSession,
+        shape: UnevenRoundedRectangle,
+        panel: CGSize
+    ) -> some View {
+        ZStack(alignment: .top) {
+            background(settings: settings, session: session, shape: shape)
+            scriptLayer(parsed: parsed, settings: settings, session: session)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .opacity(session.phase == .live ? 1 : 0)
+            if let hint = session.silenceHint, session.phase == .live {
+                silenceHint(hint)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.top, session.readingInset + 8)
+            }
+            if settings.voiceEnabled, session.phase == .live, session.glowLevel > 0.02 {
+                VoiceBeam(level: session.glowLevel, color: settings.beamColor.color)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 10)
+                    .allowsHitTesting(false)
+            }
+            if session.hovering, session.phase == .live {
+                controls(settings: settings, session: session)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 18)
+            }
+        }
+        .frame(width: panel.width, height: panel.height, alignment: .top)
+        .clipShape(shape)
+        .overlay {
+            if let value = session.countdownValue {
+                countdown(value)
+                    .frame(width: panel.width, height: panel.height)
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -140,10 +161,10 @@ struct PrompterScreen: View {
     private var edgeFade: some View {
         VStack(spacing: 0) {
             LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: 22)
+                .frame(height: 36)
             Color.black
             LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                .frame(height: 36)
+                .frame(height: 72)
         }
     }
 
@@ -291,25 +312,33 @@ private struct ScriptCanvas: View, @MainActor Equatable {
                 .padding(.vertical, 6)
                 .reportCue(line)
         case .heading:
-            Text(line.text)
+            wrapped(line.text, width: width, alignment: frameAlignment, textAlignment: textAlignment)
                 .font(.system(size: settings.textSize * 0.62, weight: .semibold))
                 .foregroundStyle(color.opacity(0.72))
-                .multilineTextAlignment(textAlignment)
-                .frame(width: width, alignment: frameAlignment)
                 .reportCue(line)
         case .text:
-            Text(line.text)
+            wrapped(line.text, width: width, alignment: frameAlignment, textAlignment: textAlignment)
                 .font(.system(size: settings.textSize, weight: .medium))
                 .foregroundStyle(color)
-                .multilineTextAlignment(textAlignment)
                 .lineSpacing(settings.textSize * 0.18)
-                .frame(width: width, alignment: frameAlignment)
                 .reportCue(line)
         }
     }
 
     private var frameAlignment: Alignment {
         settings.alignment == .center ? .center : .leading
+    }
+
+    private func wrapped(
+        _ text: String,
+        width: CGFloat,
+        alignment: Alignment,
+        textAlignment: TextAlignment
+    ) -> some View {
+        Text(text)
+            .multilineTextAlignment(textAlignment)
+            .lineLimit(nil)
+            .frame(width: width, alignment: alignment)
     }
 }
 
@@ -350,6 +379,65 @@ private extension View {
         } else {
             self
         }
+    }
+}
+
+enum SpeakingGlowLayout {
+    static let bleedX: CGFloat = 150
+
+    static func bleedY(panelHeight: CGFloat) -> CGFloat {
+        panelHeight * 1.5 + 64
+    }
+
+    static func containerFrame(around panel: CGRect) -> CGRect {
+        let extraY = bleedY(panelHeight: max(panel.height, 1))
+        return CGRect(
+            x: panel.minX - bleedX,
+            y: panel.minY - extraY,
+            width: panel.width + bleedX * 2,
+            height: panel.height + extraY
+        ).integral
+    }
+}
+
+private struct SpeakingGlow: View {
+    var level: Double
+    var panelWidth: CGFloat
+    var panelHeight: CGFloat
+
+    private static let magenta = Color(red: 217 / 255, green: 70 / 255, blue: 239 / 255)
+    private static let indigo = Color(red: 79 / 255, green: 70 / 255, blue: 229 / 255)
+    private static let cyan = Color(red: 6 / 255, green: 182 / 255, blue: 212 / 255)
+
+    var body: some View {
+        let amount = min(max(level, 0), 1)
+        let hang = panelHeight * (0.2 + 1.2 * amount)
+        let shapeHeight = hang + panelHeight * 0.5
+        LinearGradient(
+            colors: [Self.magenta, Self.indigo, Self.cyan],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+        .frame(width: panelWidth + 150, height: max(shapeHeight, 1))
+        .mask(
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black, location: 0.22),
+                    .init(color: .black.opacity(0.85), location: 0.48),
+                    .init(color: .clear, location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+        .blur(radius: 42)
+        .opacity(amount < 0.012 ? 0 : amount)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .offset(y: panelHeight - panelHeight * 0.34)
+        .blendMode(.plusLighter)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

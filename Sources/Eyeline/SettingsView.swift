@@ -12,20 +12,29 @@ struct SettingsView: View {
 
     var body: some View {
         TabView(selection: tabSelection) {
-            prompter
-                .tabItem { Label("Prompter", systemImage: "rectangle.topthird.inset.filled") }
-                .tag(0)
-            voice
-                .tabItem { Label("Voice", systemImage: "waveform") }
-                .tag(1)
-            shortcuts
-                .tabItem { Label("Shortcuts", systemImage: "keyboard") }
-                .tag(2)
-            privacy
-                .tabItem { Label("Privacy", systemImage: "lock") }
-                .tag(3)
+            ScrollView(.vertical) {
+                prompter
+                    .frame(maxWidth: .infinity, minHeight: 720, alignment: .top)
+            }
+            .tabItem { Label("Prompter", systemImage: "rectangle.topthird.inset.filled") }
+            .tag(0)
+            ScrollView(.vertical) {
+                voice
+            }
+            .tabItem { Label("Voice", systemImage: "waveform") }
+            .tag(1)
+            ScrollView(.vertical) {
+                shortcuts
+            }
+            .tabItem { Label("Shortcuts", systemImage: "keyboard") }
+            .tag(2)
+            ScrollView(.vertical) {
+                privacy
+            }
+            .tabItem { Label("Privacy", systemImage: "lock") }
+            .tag(3)
         }
-        .frame(width: 560, height: 460)
+        .frame(width: 560, height: 560)
         .background(CaptureShield(role: "settings"))
     }
 

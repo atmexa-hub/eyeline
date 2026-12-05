@@ -21,6 +21,7 @@ final class PrompterController: NSObject, NSWindowDelegate {
     private var resizing = false
     private var chromeKey = ""
     private var appliedMicrophone = ""
+    fileprivate var logicalFrame: CGRect = .zero
 
     private var xSpring = DampedSpring(value: 0, response: 0.42, dampingFraction: 0.84)
     private var ySpring = DampedSpring(value: 0, response: 0.42, dampingFraction: 0.84)
@@ -59,7 +60,8 @@ final class PrompterController: NSObject, NSWindowDelegate {
         ensureWindow()
         guard let panel, let anchor else { return }
         let pill = pillFrame(on: anchor)
-        panel.setFrame(pill, display: false)
+        remember(pill)
+        panel.setFrame(SpeakingGlowLayout.containerFrame(around: pill), display: false)
         panel.alphaValue = 1
         snap(to: pill, top: pill.height / 2, bottom: pill.height / 2)
         updateChrome(force: true)
@@ -184,7 +186,8 @@ final class PrompterController: NSObject, NSWindowDelegate {
         }
         settings = next
         snap(to: frame, top: topSpring.target, bottom: bottomSpring.target)
-        panel?.setFrame(frame, display: true)
+        remember(frame)
+        panel?.setFrame(SpeakingGlowLayout.containerFrame(around: frame), display: true)
         panel?.invalidateShadow()
     }
 
@@ -252,8 +255,10 @@ final class PrompterController: NSObject, NSWindowDelegate {
             width: max(wSpring.value, 1),
             height: max(hSpring.value, 1)
         ).integral
-        if force || panel.frame.integral != frame {
-            panel.setFrame(frame, display: true)
+        let windowFrame = SpeakingGlowLayout.containerFrame(around: frame)
+        remember(frame)
+        if force || panel.frame.integral != windowFrame {
+            panel.setFrame(windowFrame, display: true)
         }
         if abs(session.topRadius - topSpring.value) > 0.08 {
             session.topRadius = topSpring.value
@@ -261,6 +266,12 @@ final class PrompterController: NSObject, NSWindowDelegate {
         if abs(session.bottomRadius - bottomSpring.value) > 0.08 {
             session.bottomRadius = bottomSpring.value
         }
+    }
+
+    private func remember(_ panel: CGRect) {
+        logicalFrame = panel
+        session.panelWidth = Double(panel.width)
+        session.panelHeight = Double(panel.height)
     }
 
     private func hide() {
@@ -317,7 +328,7 @@ final class PrompterController: NSObject, NSWindowDelegate {
         panel.styleMask = mask
         panel.isMovableByWindowBackground = floating
         panel.isMovable = floating
-        panel.hasShadow = floating
+        panel.hasShadow = false
         CaptureVisibility.apply(to: panel)
         panel.invalidateShadow()
     }
@@ -507,6 +518,8 @@ final class PrompterContainer: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
+        let livePanel = panelRect().insetBy(dx: -14, dy: -14)
+        guard livePanel.contains(local) else { return nil }
         if !edges(at: local).isEmpty {
             return self
         }
@@ -516,9 +529,7 @@ final class PrompterContainer: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseEntered(with event: NSEvent) {
-        MainActor.assumeIsolated {
-            AppModel.shared.session.setHovering(true)
-        }
+        updateHover(at: convert(event.locationInWindow, from: nil))
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -529,8 +540,28 @@ final class PrompterContainer: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        let edges = edges(at: convert(event.locationInWindow, from: nil))
+        let point = convert(event.locationInWindow, from: nil)
+        updateHover(at: point)
+        let edges = edges(at: point)
         cursor(for: edges).set()
+    }
+
+    private func updateHover(at point: NSPoint) {
+        let inside = panelRect().contains(point)
+        MainActor.assumeIsolated {
+            guard AppModel.shared.session.phase == .live else { return }
+            AppModel.shared.session.setHovering(inside)
+        }
+    }
+
+    private func panelRect() -> CGRect {
+        let size = MainActor.assumeIsolated {
+            CGSize(width: AppModel.shared.session.panelWidth, height: AppModel.shared.session.panelHeight)
+        }
+        guard size.width > 1, size.height > 1 else { return bounds }
+        let bleedX = max(0, (bounds.width - size.width) / 2)
+        let bleedY = max(0, bounds.height - size.height)
+        return CGRect(x: bleedX, y: bleedY, width: size.width, height: size.height)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -539,10 +570,11 @@ final class PrompterContainer: NSView {
             super.mouseDown(with: event)
             return
         }
-        let start = window.frame
         let origin = NSEvent.mouseLocation
+        let start = MainActor.assumeIsolated { PrompterController.instance?.logicalFrame ?? .zero }
+        let panelStart = start == .zero ? window.frame : start
         MainActor.assumeIsolated {
-            PrompterController.instance?.beginResize(edges: edges, start: start, mouse: origin)
+            PrompterController.instance?.beginResize(edges: edges, start: panelStart, mouse: origin)
         }
         window.trackEvents(
             matching: [.leftMouseDragged, .leftMouseUp],
@@ -569,11 +601,12 @@ final class PrompterContainer: NSView {
         guard live else { return [] }
         let floating = MainActor.assumeIsolated { AppModel.shared.settings.floating }
         let margin: CGFloat = 9
+        let panel = panelRect()
         var result: ResizeEdges = []
-        if point.x <= margin { result.insert(.left) }
-        if point.x >= bounds.width - margin { result.insert(.right) }
-        if point.y <= margin { result.insert(.bottom) }
-        if floating && point.y >= bounds.height - margin { result.insert(.top) }
+        if abs(point.x - panel.minX) <= margin { result.insert(.left) }
+        if abs(point.x - panel.maxX) <= margin { result.insert(.right) }
+        if abs(point.y - panel.minY) <= margin { result.insert(.bottom) }
+        if floating && abs(point.y - panel.maxY) <= margin { result.insert(.top) }
         return result
     }
 
