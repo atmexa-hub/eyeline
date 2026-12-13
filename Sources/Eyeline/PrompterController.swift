@@ -19,9 +19,10 @@ final class PrompterController: NSObject, NSWindowDelegate {
     private var anchor: ScreenAnchor?
     private var closing = false
     private var resizing = false
+    private var moving = false
     private var chromeKey = ""
     private var appliedMicrophone = ""
-    fileprivate var logicalFrame: CGRect = .zero
+    var logicalFrame: CGRect = .zero
 
     private var xSpring = DampedSpring(value: 0, response: 0.42, dampingFraction: 0.84)
     private var ySpring = DampedSpring(value: 0, response: 0.42, dampingFraction: 0.84)
@@ -53,7 +54,7 @@ final class PrompterController: NSObject, NSWindowDelegate {
         }
     }
 
-    func presentationBegan() {
+    func presentationBegan(hidingEditor: Bool = true) {
         closing = false
         guard let screen = chooseScreen() else { return }
         anchor = ScreenAnchor(screen: screen)
@@ -61,14 +62,16 @@ final class PrompterController: NSObject, NSWindowDelegate {
         guard let panel, let anchor else { return }
         let pill = pillFrame(on: anchor)
         remember(pill)
-        panel.setFrame(SpeakingGlowLayout.containerFrame(around: pill), display: false)
+        panel.setFrame(pill, display: false)
         panel.alphaValue = 1
         snap(to: pill, top: pill.height / 2, bottom: pill.height / 2)
         updateChrome(force: true)
         panel.orderFrontRegardless()
         syncTargets()
         pump.start()
-        NSApp.windows.first { $0.identifier?.rawValue == "eyeline.editor" }?.orderOut(nil)
+        if hidingEditor {
+            NSApp.windows.first { $0.identifier?.rawValue == "eyeline.editor" }?.orderOut(nil)
+        }
     }
 
     func presentationEnded() {
@@ -90,13 +93,20 @@ final class PrompterController: NSObject, NSWindowDelegate {
     }
 
     func syncTargets() {
+        if let screen = chooseScreen() {
+            anchor = ScreenAnchor(screen: screen)
+        }
         guard session.isPresenting || closing, let anchor else { return }
         let frame: CGRect
         let top: CGFloat
         let bottom: CGFloat
-        let floating = settings.floating && session.phase == .live
+        let floating = settings.floating && session.phase == .live && !session.collapsed
         if closing {
             frame = pillFrame(on: anchor)
+            top = frame.height / 2
+            bottom = frame.height / 2
+        } else if session.collapsed {
+            frame = tabFrame(on: anchor)
             top = frame.height / 2
             bottom = frame.height / 2
         } else if floating {
@@ -118,10 +128,6 @@ final class PrompterController: NSObject, NSWindowDelegate {
         hSpring.target = frame.height
         topSpring.target = top
         bottomSpring.target = bottom
-        let inset = floating ? 28.0 : Double(max(anchor.menuBarHeight, 20) + 16)
-        if abs(session.readingInset - inset) > 0.5 {
-            session.readingInset = inset
-        }
         updateChrome(force: false)
         if reduceMotion {
             snap(to: frame, top: top, bottom: bottom)
@@ -136,7 +142,7 @@ final class PrompterController: NSObject, NSWindowDelegate {
             appliedMicrophone = microphone
             VoiceMonitor.shared.restartIfRunning()
         }
-        guard !resizing else { return }
+        guard !resizing, !moving else { return }
         syncTargets()
     }
 
@@ -187,8 +193,26 @@ final class PrompterController: NSObject, NSWindowDelegate {
         settings = next
         snap(to: frame, top: topSpring.target, bottom: bottomSpring.target)
         remember(frame)
-        panel?.setFrame(SpeakingGlowLayout.containerFrame(around: frame), display: true)
+        panel?.setFrame(frame, display: true)
         panel?.invalidateShadow()
+    }
+
+    func moveFloating(to origin: CGPoint) {
+        guard settings.floating, session.phase == .live, !session.collapsed, !closing else { return }
+        moving = true
+        defer { moving = false }
+        var frame = logicalFrame
+        frame.origin = origin
+        if let anchor {
+            frame = fitted(frame, on: anchor, floating: true)
+        }
+        var next = settings
+        next.floatingX = Double(frame.origin.x)
+        next.floatingY = Double(frame.origin.y)
+        settings = next
+        snap(to: frame, top: topSpring.target, bottom: bottomSpring.target)
+        remember(frame)
+        panel?.setFrame(frame, display: true)
     }
 
     func endResize() {
@@ -255,10 +279,9 @@ final class PrompterController: NSObject, NSWindowDelegate {
             width: max(wSpring.value, 1),
             height: max(hSpring.value, 1)
         ).integral
-        let windowFrame = SpeakingGlowLayout.containerFrame(around: frame)
         remember(frame)
-        if force || panel.frame.integral != windowFrame {
-            panel.setFrame(windowFrame, display: true)
+        if force || panel.frame.integral != frame {
+            panel.setFrame(frame, display: true)
         }
         if abs(session.topRadius - topSpring.value) > 0.08 {
             session.topRadius = topSpring.value
@@ -308,7 +331,7 @@ final class PrompterController: NSObject, NSWindowDelegate {
         created.identifier = NSUserInterfaceItemIdentifier("eyeline.prompter")
         created.delegate = self
 
-        let hosting = NSHostingView(rootView: PrompterScreen())
+        let hosting = PrompterHost(rootView: PrompterScreen())
         hosting.sizingOptions = []
         hosting.appearance = NSAppearance(named: .darkAqua)
         let root = PrompterContainer(hosting: hosting)
@@ -319,21 +342,28 @@ final class PrompterController: NSObject, NSWindowDelegate {
 
     private func updateChrome(force: Bool) {
         guard let panel else { return }
-        let floating = settings.floating && session.phase == .live && !closing
+        let floating = settings.floating && session.phase == .live && !closing && !session.collapsed
         let key = "\(floating)"
         if !force && key == chromeKey { return }
         chromeKey = key
         var mask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
         if floating { mask.insert(.resizable) }
         panel.styleMask = mask
-        panel.isMovableByWindowBackground = floating
-        panel.isMovable = floating
+        panel.isMovableByWindowBackground = false
+        panel.isMovable = false
         panel.hasShadow = false
         CaptureVisibility.apply(to: panel)
         panel.invalidateShadow()
     }
 
     private func chooseScreen() -> NSScreen? {
+        if settings.displayID != 0,
+           let screen = NSScreen.screens.first(where: { Self.displayID(of: $0) == settings.displayID }) {
+            return screen
+        }
+        if settings.floating, let panel, let screen = panel.screen {
+            return screen
+        }
         if let editor = NSApp.windows.first(where: { $0.identifier?.rawValue == "eyeline.editor" }),
            let screen = editor.screen {
             return screen
@@ -343,6 +373,13 @@ final class PrompterController: NSObject, NSWindowDelegate {
             return screen
         }
         return NSScreen.main ?? NSScreen.screens.first
+    }
+
+    static func displayID(of screen: NSScreen) -> Int {
+        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return 0
+        }
+        return number.intValue
     }
 
     private func pillFrame(on anchor: ScreenAnchor) -> CGRect {
@@ -366,6 +403,17 @@ final class PrompterController: NSObject, NSWindowDelegate {
         ).integral
     }
 
+    private func tabFrame(on anchor: ScreenAnchor) -> CGRect {
+        let width: CGFloat = 168
+        let height = max(anchor.menuBarHeight, 28) + 16
+        return CGRect(
+            x: anchor.screen.frame.midX - width / 2,
+            y: anchor.screen.frame.maxY - height,
+            width: width,
+            height: height
+        ).integral
+    }
+
     private func notchFrame(on anchor: ScreenAnchor) -> CGRect {
         var frame = CGRect(x: 0, y: 0, width: settings.width, height: settings.height)
         frame = fitted(frame, on: anchor, floating: false)
@@ -386,19 +434,21 @@ final class PrompterController: NSObject, NSWindowDelegate {
     }
 
     private func fitted(_ frame: CGRect, on anchor: ScreenAnchor, floating: Bool) -> CGRect {
+        let minWidth: CGFloat = 180
+        let minHeight: CGFloat = 120
         let screen = anchor.screen.frame
-        let minWidth = floating ? 320.0 : max(320, (anchor.notchWidth ?? 180) + 36)
-        let maxWidth = screen.width - (floating ? 32 : 16)
-        let maxHeight = floating ? anchor.screen.visibleFrame.height - 24 : screen.height * 0.82
+        let maxWidth = floating ? 1800.0 : max(screen.width - 12, minWidth)
+        let maxHeight = floating ? 1400.0 : max(screen.height * 0.92, minHeight)
         let width = min(max(frame.width, minWidth), max(maxWidth, minWidth))
-        let height = min(max(frame.height, 160), max(maxHeight, 160))
+        let height = min(max(frame.height, minHeight), max(maxHeight, minHeight))
         if floating {
             var origin = frame.origin
-            let limit = anchor.screen.visibleFrame.insetBy(dx: 8, dy: 8)
-            if origin.x < limit.minX { origin.x = limit.minX }
-            if origin.y < limit.minY { origin.y = limit.minY }
-            if origin.x + width > limit.maxX { origin.x = max(limit.minX, limit.maxX - width) }
-            if origin.y + height > limit.maxY { origin.y = max(limit.minY, limit.maxY - height) }
+            let proposed = CGRect(x: origin.x, y: origin.y, width: width, height: height)
+            if !NSScreen.screens.contains(where: { $0.frame.intersects(proposed.insetBy(dx: 12, dy: 12)) }) {
+                let home = nearestScreen(to: proposed, fallback: anchor.screen).visibleFrame
+                origin.x = min(max(origin.x, home.minX), max(home.minX, home.maxX - width))
+                origin.y = min(max(origin.y, home.minY), max(home.minY, home.maxY - height))
+            }
             return CGRect(x: origin.x, y: origin.y, width: width, height: height).integral
         }
         return CGRect(
@@ -407,6 +457,15 @@ final class PrompterController: NSObject, NSWindowDelegate {
             width: width,
             height: height
         ).integral
+    }
+
+    private func nearestScreen(to frame: CGRect, fallback: NSScreen) -> NSScreen {
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        return NSScreen.screens.min { lhs, rhs in
+            let left = hypot(lhs.frame.midX - center.x, lhs.frame.midY - center.y)
+            let right = hypot(rhs.frame.midX - center.x, rhs.frame.midY - center.y)
+            return left < right
+        } ?? fallback
     }
 
     private func snap(to frame: CGRect, top: CGFloat, bottom: CGFloat) {
@@ -419,7 +478,11 @@ final class PrompterController: NSObject, NSWindowDelegate {
     }
 
     private var reduceMotion: Bool {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        switch settings.motion {
+        case .reduce: true
+        case .full: false
+        case .system: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        }
     }
 }
 
@@ -460,6 +523,25 @@ final class PrompterPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    override func keyDown(with event: NSEvent) {
+        let handled = MainActor.assumeIsolated { () -> Bool in
+            let session = AppModel.shared.session
+            guard session.phase == .live else { return false }
+            switch event.keyCode {
+            case 126: session.faster()
+            case 125: session.slower()
+            case 124: session.nextCue()
+            case 123: session.previousCue()
+            case 49: session.pauseOrResume()
+            default: return false
+            }
+            return true
+        }
+        if !handled {
+            super.keyDown(with: event)
+        }
+    }
+
     override func sendEvent(_ event: NSEvent) {
         if event.type == .scrollWheel {
             let delta = event.scrollingDeltaY
@@ -482,12 +564,19 @@ final class PrompterPanel: NSPanel {
     }
 }
 
+final class PrompterHost: NSHostingView<PrompterScreen> {
+    override func mouseDown(with event: NSEvent) {
+        window?.makeKey()
+        super.mouseDown(with: event)
+    }
+}
+
 final class PrompterContainer: NSView {
-    let hosting: NSHostingView<PrompterScreen>
+    let hosting: PrompterHost
     var resizeDrag: ResizeDrag?
     private var tracking: NSTrackingArea?
 
-    init(hosting: NSHostingView<PrompterScreen>) {
+    init(hosting: PrompterHost) {
         self.hosting = hosting
         super.init(frame: hosting.bounds)
         addSubview(hosting)
@@ -518,8 +607,7 @@ final class PrompterContainer: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        let livePanel = panelRect().insetBy(dx: -14, dy: -14)
-        guard livePanel.contains(local) else { return nil }
+        guard bounds.contains(local) else { return nil }
         if !edges(at: local).isEmpty {
             return self
         }
@@ -547,21 +635,11 @@ final class PrompterContainer: NSView {
     }
 
     private func updateHover(at point: NSPoint) {
-        let inside = panelRect().contains(point)
+        let inside = bounds.contains(point)
         MainActor.assumeIsolated {
             guard AppModel.shared.session.phase == .live else { return }
             AppModel.shared.session.setHovering(inside)
         }
-    }
-
-    private func panelRect() -> CGRect {
-        let size = MainActor.assumeIsolated {
-            CGSize(width: AppModel.shared.session.panelWidth, height: AppModel.shared.session.panelHeight)
-        }
-        guard size.width > 1, size.height > 1 else { return bounds }
-        let bleedX = max(0, (bounds.width - size.width) / 2)
-        let bleedY = max(0, bounds.height - size.height)
-        return CGRect(x: bleedX, y: bleedY, width: size.width, height: size.height)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -597,16 +675,17 @@ final class PrompterContainer: NSView {
     }
 
     private func edges(at point: NSPoint) -> ResizeEdges {
-        let live = MainActor.assumeIsolated { AppModel.shared.session.phase == .live }
+        let live = MainActor.assumeIsolated {
+            AppModel.shared.session.phase == .live && !AppModel.shared.session.collapsed
+        }
         guard live else { return [] }
         let floating = MainActor.assumeIsolated { AppModel.shared.settings.floating }
-        let margin: CGFloat = 9
-        let panel = panelRect()
+        let margin: CGFloat = 14
         var result: ResizeEdges = []
-        if abs(point.x - panel.minX) <= margin { result.insert(.left) }
-        if abs(point.x - panel.maxX) <= margin { result.insert(.right) }
-        if abs(point.y - panel.minY) <= margin { result.insert(.bottom) }
-        if floating && abs(point.y - panel.maxY) <= margin { result.insert(.top) }
+        if abs(point.x - bounds.minX) <= margin { result.insert(.left) }
+        if abs(point.x - bounds.maxX) <= margin { result.insert(.right) }
+        if abs(point.y - bounds.minY) <= margin { result.insert(.bottom) }
+        if floating && abs(point.y - bounds.maxY) <= margin { result.insert(.top) }
         return result
     }
 
@@ -614,7 +693,10 @@ final class PrompterContainer: NSView {
         if edges.affectsWidth && edges.affectsHeight { return .crosshair }
         if edges.affectsWidth { return .resizeLeftRight }
         if edges.affectsHeight { return .resizeUpDown }
-        return .arrow
+        let floating = MainActor.assumeIsolated {
+            AppModel.shared.settings.floating && AppModel.shared.session.phase == .live && !AppModel.shared.session.collapsed
+        }
+        return floating ? .openHand : .arrow
     }
 }
 

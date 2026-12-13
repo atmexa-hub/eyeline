@@ -11,15 +11,17 @@ Eyeline is distributed as a direct download, not through the Mac App Store. This
 - **Notch prompter.** A black panel anchored to the top center of the screen, flush with a MacBook notch so it blends into the camera housing. On other displays it sits in the same place. It stays above normal windows, on every Space, and over full-screen apps.
 - **Open and close.** The panel springs open from a small pill and springs shut again, in the spirit of the Dynamic Island.
 - **Hidden from capture.** The prompter and the editor set `NSWindow.sharingType = .none`, so screen sharing, screenshots, and screen recordings should not include them.
-- **Scripts.** Create, edit, duplicate, import, and export scripts. They are stored in `~/Library/Application Support/Eyeline/scripts.json`.
+- **Scripts.** A library with search, pins, folders, tags, and sort. Duplicate, rename, and delete, with undo. Autosave on this Mac, in `~/Library/Application Support/Eyeline/scripts.json`. Import and export txt, Markdown, RTF, Word, and PDF, including by drag and drop.
+- **History.** Each script keeps earlier versions you can restore, and a log of sessions (when, how long, how far, average pace). Recent sessions are in the editor.
 - **Cues.** A line that starts with `#`, or a divider line of `---`, `***`, or `___`, starts a section. Jump from the cue list or with the keyboard.
-- **Scrolling.** Smooth auto-scroll at a stepped speed, driven by the display refresh. Hover the panel to pause immediately, move away to continue, or click pause to hold. Trackpad scrolling moves the script by hand and rubber-bands at the ends.
-- **Voice.** While you speak, the script advances. When you go quiet, it waits. Sensitivity and a quiet-mic boost are in Settings. A beam at the bottom of the panel reacts to the level. This version uses loudness, not speech recognition.
-- **Countdown.** 3, 2, 1, then the script. Control-Option-Space skips it.
-- **Appearance.** Width and height (drag the edges, or use the sliders), text size, color, alignment, and default speed. Settings persist.
-- **Floating window.** A glass panel you can move and resize. Mirror the text for a glass teleprompter.
-- **Shortcuts.** Global, and listed in Settings.
-- **Menu bar and Dock.** A status item starts the prompter, opens the editor, and quits. The editor is a normal Dock app, which matches a teleprompter you open on purpose rather than a faceless agent.
+- **Scrolling.** Voice, continuous, or manual. Voice mode advances while you speak and waits when you stop, with optional adaptive tempo. Hover the panel to pause immediately, click pause to hold, or collapse it to a tab under the notch. Trackpad scrolling moves the script by hand and rubber-bands at the ends.
+- **Text.** The script wraps to the panel on every resize, at word boundaries, with side padding. Long words hyphenate or the type scales down, then scales back up when the window grows. Auto-fit is on by default. Font, weight, spacing, alignment, margins, colors, a reading guide, and saved looks (Investor pitch, Video call, Rig, and your own).
+- **Voice.** Loudness, not speech recognition. Sensitivity, a live meter, noise suppression, and a glow that lives inside the panel. The glow color comes from Eyeline’s palette.
+- **Countdown.** Choose the length in Settings. ⌘↩ starts. Control-Option-Space skips a countdown that is already running.
+- **Window.** Drag any edge to resize, continuously. Drag the floating window from its background and park it on any display. A size preset from 90% to 140% sits next to the freeform size. Both are remembered.
+- **Capture.** The prompter, including its glow, is one window with `sharingType = .none`, so screen sharing, screenshots, and recordings should not include it. Turn that off in Settings if you need the panel in a recording.
+- **Shortcuts.** Global, and editable in Settings. Arrow keys change pace while the prompter is focused.
+- **Menu bar and Dock.** A status item starts the prompter, opens the editor, and quits. The editor is a normal Dock app.
 
 ### Shortcuts
 
@@ -104,29 +106,20 @@ xcrun stapler validate dist/Eyeline.dmg
 
 Use a keychain profile (`notarytool store-credentials`) instead of putting the password on the command line. Hardened runtime (`--options runtime`) is required for notarization. Change `CFBundleIdentifier` in `Resources/Info.plist` if `com.eyeline.app` is not the identifier you register.
 
-## Updates later
+## Updates
 
-Sparkle is the usual path for a direct-download Mac app. It is not linked in this version, so the app has no update check and no network client.
-
-When you add it:
-
-- Ship Sparkle as a signed framework inside the app.
-- Add `SUFeedURL` and `SUPublicEDKey` to Info.plist, and publish an appcast over HTTPS.
-- Sign each update with the EdDSA key Sparkle generates, and sign the build with the same Developer ID used for notarization.
-- Keep release notes and the appcast on a host you control. Scripts and microphone audio should stay off that host.
+About in Settings has Check for Updates. It asks GitHub for the latest release only when you press the button. It does not download or install the update. Sparkle is still the path if you later want automatic updates.
 
 ## Privacy
 
-Scripts, settings, and microphone samples never leave the machine. Voice detection is a level gate on `AVAudioEngine`. It does not transcribe speech and it does not keep audio. The meter in Settings listens only while you preview, or while the prompter is running.
+Scripts, versions, session history, settings, and microphone samples stay on the machine. Voice detection is a level gate on `AVAudioEngine`. It does not transcribe speech and it does not keep audio. The meter in Settings listens only while you preview, or while the prompter is running. The update check is the only network call.
 
 ## Not in this version
 
 - An iPhone remote
-- Screen recording
-- Speech-rate tracking (scroll speed follows a loudness gate, not how fast you talk)
-- Word and DOCX import (plain text, Markdown, RTF, and PDF are supported)
-- A custom shortcut recorder (the shortcuts above are fixed)
-- Sparkle updates
+- Screen recording or a camera recording
+- Speech recognition (scroll speed follows loudness, including an adaptive tempo, not a transcript)
+- Sparkle automatic updates
 
 ## Project layout
 
