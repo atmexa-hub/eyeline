@@ -126,11 +126,11 @@ enum CoreChecks {
         expect(scaled.textSize == 44 && scaled.mirrorText == false, "pitch preset")
 
         var floor = NoiseFloor()
-        var quiet = 0.0
+        var hum = 0.0
         for _ in 0..<40 {
-            quiet = floor.process(level: 0.08, enabled: true)
+            hum = floor.process(level: 0.08, enabled: true)
         }
-        expect(quiet < 0.03, "noise floor settled \(quiet)")
+        expect(hum < 0.03, "noise floor settled \(hum)")
         let burst = floor.process(level: 0.55, enabled: true)
         expect(burst > 0.2, "speech still passes \(burst)")
         expect(floor.process(level: 0.4, enabled: false) == 0.4, "suppression off")

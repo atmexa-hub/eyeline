@@ -755,11 +755,15 @@ final class ChordCatcher: @unchecked Sendable {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             if event.keyCode == 53 {
-                DispatchQueue.main.async { self.onCancel() }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self.onCancel() }
+                }
                 return nil
             }
             if let chord = KeyLabels.chord(from: event) {
-                DispatchQueue.main.async { self.onChord(chord) }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self.onChord(chord) }
+                }
                 return nil
             }
             return nil

@@ -211,7 +211,7 @@ struct PrompterScreen: View {
                 .fill(settings.textColor.color.opacity(0.13))
                 .frame(width: CGFloat(layout.contentWidth), height: barHeight)
                 .position(x: panel.width / 2, y: top + CGFloat(block.height) / 2)
-            if settings.highlight == .word, block.role == .text || block.role == .heading {
+            if settings.highlight == .word && (block.role == .text || block.role == .heading) {
                 let words = max(block.text.split(separator: " ").count, 1)
                 let into = min(max((session.scroll.displayOffset + layout.guide - block.y) / max(block.height, 1), 0), 0.999)
                 let index = min(words - 1, Int(into * Double(words)))
