@@ -204,14 +204,19 @@ enum CaptureVisibility {
         ProcessInfo.processInfo.environment["EYELINE_CAPTURE_VISIBLE"] == "1"
     }
 
+    @MainActor
     static var sharingType: NSWindow.SharingType {
-        allowsCapture ? .readOnly : .none
+        if allowsCapture { return .readOnly }
+        if AppModel.shared.settings.hideFromCapture { return .none }
+        return .readOnly
     }
 
+    @MainActor
     static func apply(to window: NSWindow) {
         window.sharingType = sharingType
     }
 
+    @MainActor
     static func applyToAllWindows() {
         for window in NSApp.windows {
             window.sharingType = sharingType
@@ -244,9 +249,12 @@ final class ShieldView: NSView {
 
     func apply() {
         guard let window else { return }
-        CaptureVisibility.apply(to: window)
-        if !role.isEmpty {
-            window.identifier = NSUserInterfaceItemIdentifier("eyeline.\(role)")
+        let role = role
+        MainActor.assumeIsolated {
+            CaptureVisibility.apply(to: window)
+            if !role.isEmpty {
+                window.identifier = NSUserInterfaceItemIdentifier("eyeline.\(role)")
+            }
         }
     }
 }

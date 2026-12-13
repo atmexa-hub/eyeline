@@ -27,7 +27,10 @@ struct StatusMenu: View {
             NSApp.activate()
             openWindow(id: "editor")
         }
-        Button(model.session.isPresenting ? "Stop Prompter" : "Start Prompter") {
+        if let title = model.scripts.selected?.title, !title.isEmpty {
+            Text(title)
+        }
+        Button(model.session.isRunning ? "Stop Prompter" : "Start Prompter") {
             model.session.toggle()
         }
         Button(model.session.latchedPause ? "Resume" : "Pause") {
@@ -38,6 +41,14 @@ struct StatusMenu: View {
         Button(model.settings.floating ? "Use Notch" : "Floating Window") {
             model.settings.floating.toggle()
         }
+        Button(model.session.phase == .collapsed ? "Expand" : "Collapse") {
+            if model.session.phase == .collapsed {
+                model.session.expand()
+            } else {
+                model.session.collapse()
+            }
+        }
+        .disabled(model.session.phase != .live && model.session.phase != .collapsed)
         Button("Settings…") {
             model.showSettings()
         }

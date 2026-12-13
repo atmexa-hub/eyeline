@@ -2,33 +2,96 @@ import AppKit
 import EyelineCore
 import Foundation
 import Observation
-import PDFKit
 import UniformTypeIdentifiers
+
+enum LibrarySort: String, CaseIterable, Identifiable {
+    case updated
+    case title
+    case created
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .updated: "Recent"
+        case .title: "Title"
+        case .created: "Created"
+        }
+    }
+}
 
 @MainActor
 @Observable
 final class ScriptStore {
     var scripts: [ScriptRecord] = []
+    var sessions: [PromptSessionLog] = []
     var selectedID: UUID?
     var query = ""
+    var sort: LibrarySort = .updated
+    var folderFilter = ""
+    var tagFilter = ""
     var scrollToken = 0
     var scrollUTF16 = 0
     var selectionUTF16 = 0
     var selectionToken = 0
+    var undoMessage: String?
 
     private var saveTask: Task<Void, Never>?
     private var loaded = false
+    private var undoScript: ScriptRecord?
+    private var undoIndex = 0
+    private var snapshotClock: [UUID: Date] = [:]
 
     var selected: ScriptRecord? {
         scripts.first { $0.id == selectedID }
     }
 
+    var folders: [String] {
+        Array(Set(scripts.map(\.folder).filter { !$0.isEmpty })).sorted()
+    }
+
+    var allTags: [String] {
+        Array(Set(scripts.flatMap(\.tags))).sorted()
+    }
+
+    var recentSessions: [PromptSessionLog] {
+        sessions.sorted { $0.startedAt > $1.startedAt }
+    }
+
+    func sessions(for scriptID: UUID) -> [PromptSessionLog] {
+        recentSessions.filter { $0.scriptID == scriptID }
+    }
+
     var visible: [ScriptRecord] {
+        var items = scripts
+        if !folderFilter.isEmpty {
+            items = items.filter { $0.folder == folderFilter }
+        }
+        if !tagFilter.isEmpty {
+            items = items.filter { $0.tags.contains(tagFilter) }
+        }
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ordered = scripts.sorted { $0.updatedAt > $1.updatedAt }
-        guard !needle.isEmpty else { return ordered }
-        return ordered.filter {
-            $0.title.localizedStandardContains(needle) || $0.body.localizedStandardContains(needle)
+        if !needle.isEmpty {
+            items = items.filter {
+                $0.title.localizedStandardContains(needle)
+                    || $0.body.localizedStandardContains(needle)
+                    || $0.folder.localizedStandardContains(needle)
+                    || $0.tags.contains { $0.localizedStandardContains(needle) }
+            }
+        }
+        let pinned = ordered(items.filter(\.pinned))
+        let rest = ordered(items.filter { !$0.pinned })
+        return pinned + rest
+    }
+
+    private func ordered(_ items: [ScriptRecord]) -> [ScriptRecord] {
+        switch sort {
+        case .updated:
+            items.sorted { $0.updatedAt > $1.updatedAt }
+        case .title:
+            items.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .created:
+            items.sorted { $0.createdAt > $1.createdAt }
         }
     }
 
@@ -44,6 +107,7 @@ final class ScriptStore {
             let data = try Data(contentsOf: url)
             let library = try JSONDecoder().decode(ScriptLibrary.self, from: data)
             scripts = library.scripts
+            sessions = library.sessions
             selectedID = library.selectedID ?? scripts.first?.id
             if selectedID == nil || !scripts.contains(where: { $0.id == selectedID }) {
                 selectedID = scripts.first?.id
@@ -99,8 +163,76 @@ final class ScriptStore {
 
     func updateBody(_ body: String) {
         guard let index = selectedIndex else { return }
+        let previous = scripts[index].body
+        if previous != body {
+            captureVersion(at: index, body: previous, title: scripts[index].title)
+        }
         scripts[index].body = body
         scripts[index].updatedAt = Date()
+        scheduleSave()
+    }
+
+    func togglePin(_ id: UUID) {
+        guard let index = scripts.firstIndex(where: { $0.id == id }) else { return }
+        scripts[index].pinned.toggle()
+        scripts[index].updatedAt = Date()
+        scheduleSave()
+    }
+
+    func rename(_ id: UUID, to title: String) {
+        guard let index = scripts.firstIndex(where: { $0.id == id }) else { return }
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        scripts[index].title = cleaned.isEmpty ? "Untitled" : cleaned
+        scripts[index].updatedAt = Date()
+        scheduleSave()
+    }
+
+    func setFolder(_ id: UUID, folder: String) {
+        guard let index = scripts.firstIndex(where: { $0.id == id }) else { return }
+        scripts[index].folder = folder.trimmingCharacters(in: .whitespacesAndNewlines)
+        scripts[index].updatedAt = Date()
+        scheduleSave()
+    }
+
+    func addTag(_ id: UUID, tag: String) {
+        guard let index = scripts.firstIndex(where: { $0.id == id }) else { return }
+        let cleaned = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, !scripts[index].tags.contains(cleaned) else { return }
+        scripts[index].tags.append(cleaned)
+        scripts[index].updatedAt = Date()
+        scheduleSave()
+    }
+
+    func removeTag(_ id: UUID, tag: String) {
+        guard let index = scripts.firstIndex(where: { $0.id == id }) else { return }
+        scripts[index].tags.removeAll { $0 == tag }
+        scheduleSave()
+    }
+
+    func restore(version: ScriptVersion, scriptID: UUID) {
+        guard let index = scripts.firstIndex(where: { $0.id == scriptID }) else { return }
+        captureVersion(at: index, body: scripts[index].body, title: scripts[index].title, force: true)
+        scripts[index].body = version.body
+        scripts[index].title = version.title
+        scripts[index].updatedAt = Date()
+        scheduleSave()
+    }
+
+    func recordSession(_ log: PromptSessionLog) {
+        sessions.insert(log, at: 0)
+        if sessions.count > 200 {
+            sessions = Array(sessions.prefix(200))
+        }
+        scheduleSave()
+    }
+
+    func undoDelete() {
+        guard let script = undoScript else { return }
+        let index = min(max(0, undoIndex), scripts.count)
+        scripts.insert(script, at: index)
+        selectedID = script.id
+        undoScript = nil
+        undoMessage = nil
         scheduleSave()
     }
 
@@ -122,7 +254,11 @@ final class ScriptStore {
     }
 
     func delete(_ id: UUID) {
-        scripts.removeAll { $0.id == id }
+        guard let index = scripts.firstIndex(where: { $0.id == id }) else { return }
+        undoScript = scripts[index]
+        undoIndex = index
+        undoMessage = "Deleted “\(scripts[index].title)”"
+        scripts.remove(at: index)
         if selectedID == id {
             selectedID = scripts.first?.id
         }
@@ -148,7 +284,7 @@ final class ScriptStore {
             if accessed { url.stopAccessingSecurityScopedResource() }
         }
         do {
-            let body = try Self.readText(at: url)
+            let body = try DocumentExchange.read(url: url)
             let now = Date()
             let title = url.deletingPathExtension().lastPathComponent
             let script = ScriptRecord(
@@ -172,12 +308,31 @@ final class ScriptStore {
     func exportSelected() {
         guard let script = selected else { return }
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.plainText]
+        panel.allowedContentTypes = DocumentKind.allCases.map(\.contentType)
         panel.nameFieldStringValue = sanitizedFilename(script.title) + ".txt"
         panel.canCreateDirectories = true
+        let formats = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 180, height: 24), pullsDown: false)
+        for kind in DocumentKind.allCases {
+            formats.addItem(withTitle: kind.title)
+            formats.lastItem?.representedObject = kind.rawValue
+        }
+        formats.target = nil
+        let label = NSTextField(labelWithString: "Format")
+        let row = NSStackView(views: [label, formats])
+        row.orientation = .horizontal
+        row.frame = NSRect(x: 0, y: 0, width: 260, height: 28)
+        panel.accessoryView = row
+        formats.action = #selector(ExportFormatWatcher.changed(_:))
+        let watcher = ExportFormatWatcher(panel: panel, popup: formats, baseName: sanitizedFilename(script.title))
+        formats.target = watcher
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        let kind = DocumentKind(rawValue: formats.selectedItem?.representedObject as? String ?? "") ?? .txt
+        var destination = url
+        if destination.pathExtension.lowercased() != kind.pathExtension {
+            destination = destination.deletingPathExtension().appendingPathExtension(kind.pathExtension)
+        }
         do {
-            try script.body.data(using: .utf8)?.write(to: url, options: .atomic)
+            try DocumentExchange.write(title: script.title, body: script.body, to: destination, kind: kind)
         } catch {
             let alert = NSAlert()
             alert.messageText = "Couldn’t export the script"
@@ -188,7 +343,7 @@ final class ScriptStore {
 
     func saveNow() {
         saveTask?.cancel()
-        let library = ScriptLibrary(version: 1, scripts: scripts, selectedID: selectedID)
+        let library = ScriptLibrary(version: 2, scripts: scripts, selectedID: selectedID, sessions: sessions)
         do {
             let directory = Self.fileURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -226,6 +381,22 @@ final class ScriptStore {
         saveNow()
     }
 
+    private func captureVersion(at index: Int, body: String, title: String, force: Bool = false) {
+        let id = scripts[index].id
+        let now = Date()
+        if !force, let last = snapshotClock[id], now.timeIntervalSince(last) < 45 {
+            return
+        }
+        if scripts[index].versions.last?.body == body { return }
+        scripts[index].versions.append(
+            ScriptVersion(id: UUID(), savedAt: now, title: title, body: body)
+        )
+        if scripts[index].versions.count > 40 {
+            scripts[index].versions.removeFirst(scripts[index].versions.count - 40)
+        }
+        snapshotClock[id] = now
+    }
+
     private func sanitizedFilename(_ title: String) -> String {
         let cleaned = title.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? "Script" : cleaned
@@ -240,26 +411,22 @@ final class ScriptStore {
         )) ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
         return base.appendingPathComponent("Eyeline", isDirectory: true).appendingPathComponent("scripts.json")
     }
+}
 
-    private static func readText(at url: URL) throws -> String {
-        let ext = url.pathExtension.lowercased()
-        if ext == "rtf" {
-            let attributed = try NSAttributedString(
-                url: url,
-                options: [.documentType: NSAttributedString.DocumentType.rtf],
-                documentAttributes: nil
-            )
-            return attributed.string
-        }
-        if ext == "pdf" {
-            guard let document = PDFDocument(url: url), let text = document.string, !text.isEmpty else {
-                throw CocoaError(.fileReadCorruptFile)
-            }
-            return text
-        }
-        if let text = try? String(contentsOf: url, encoding: .utf8) {
-            return text
-        }
-        return try String(contentsOf: url, encoding: .utf16)
+private final class ExportFormatWatcher: NSObject {
+    let panel: NSSavePanel
+    let popup: NSPopUpButton
+    let baseName: String
+
+    init(panel: NSSavePanel, popup: NSPopUpButton, baseName: String) {
+        self.panel = panel
+        self.popup = popup
+        self.baseName = baseName
+    }
+
+    @MainActor @objc func changed(_ sender: NSPopUpButton) {
+        let raw = sender.selectedItem?.representedObject as? String ?? "txt"
+        let ext = DocumentKind(rawValue: raw)?.pathExtension ?? "txt"
+        panel.nameFieldStringValue = baseName + "." + ext
     }
 }
