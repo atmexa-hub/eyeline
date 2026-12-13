@@ -22,14 +22,6 @@ struct EyelineApp: App {
             SettingsView()
                 .environment(AppModel.shared)
         }
-
-        MenuBarExtra {
-            StatusMenu()
-                .environment(AppModel.shared)
-        } label: {
-            MenuBarLabel()
-        }
-        .menuBarExtraStyle(.menu)
     }
 }
 
@@ -101,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         _ = PrompterController.shared
         GlobalShortcuts.shared.install()
+        PrompterStatusItem.shared.install()
         if ProcessInfo.processInfo.arguments.contains("--tour") {
             TourDriver.shared.run()
         }
@@ -121,4 +114,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppModel.shared.session.stop(restoreEditor: false)
         AppModel.shared.scripts.saveNow()
     }
+}
+
+@MainActor
+final class PrompterStatusItem: NSObject, NSMenuDelegate {
+    static let shared = PrompterStatusItem()
+
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+
+    func install() {
+        item.button?.image = NSImage(systemSymbolName: "eye", accessibilityDescription: "Eyeline")
+        item.button?.setAccessibilityIdentifier("eyeline.status")
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+    }
+
+    nonisolated func menuWillOpen(_ menu: NSMenu) {
+        MainActor.assumeIsolated {
+            menu.removeAllItems()
+            menu.addItem(self.actionItem("Stop Prompter", #selector(self.stop)))
+            menu.addItem(self.actionItem("Pause or Play", #selector(self.pause)))
+            menu.addItem(self.actionItem("Restart", #selector(self.restart)))
+            menu.addItem(.separator())
+            menu.addItem(self.actionItem("Open Editor", #selector(self.openEditor)))
+            menu.addItem(self.actionItem("Quit Eyeline", #selector(self.quit)))
+        }
+    }
+
+    private func actionItem(_ title: String, _ action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        return item
+    }
+
+    @objc nonisolated private func stop() { MainActor.assumeIsolated { AppModel.shared.session.stop() } }
+    @objc nonisolated private func pause() { MainActor.assumeIsolated { AppModel.shared.session.pauseOrResume() } }
+    @objc nonisolated private func restart() { MainActor.assumeIsolated { AppModel.shared.session.restart() } }
+    @objc nonisolated private func openEditor() { MainActor.assumeIsolated { AppModel.shared.showEditor() } }
+    @objc nonisolated private func quit() { MainActor.assumeIsolated { NSApp.terminate(nil) } }
 }

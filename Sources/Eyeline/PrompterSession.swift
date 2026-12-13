@@ -183,13 +183,18 @@ final class PrompterSession {
         latchedPause = false
     }
 
-    func alignOpeningLine() {
+    /// Keeps offset at the top until countdown is over and the panel has its final height.
+    /// Measured row positions are not used: they are often still the countdown window, or screen coordinates.
+    func holdOpeningLine(panelHeight: Double, targetHeight: Double) {
         guard pinOpeningLine else { return }
-        guard let first = rowMetrics.first(where: { !$0.text.isEmpty }) else { return }
-        scroll.offset = TextLayout.openingOffset(firstLineTop: first.top, guide: readingInset)
+        scroll.offset = 0
+        scroll.overscroll = 0
         scroll.velocity = 0
         scroll.cueTarget = nil
-        pinOpeningLine = false
+        let settled = phase == .live && panelHeight > 100 && abs(panelHeight - targetHeight) < 14
+        if settled {
+            pinOpeningLine = false
+        }
     }
 
     func pauseOrResume() {
@@ -399,8 +404,13 @@ final class PrompterSession {
         }
 
         let speed = desiredSpeed(settings: settings)
+        let advance = TextLayout.mayAdvance(isLive: phase == .live, holdingOpeningLine: pinOpeningLine) ? speed : 0
+        if !TextLayout.mayAdvance(isLive: phase == .live, holdingOpeningLine: pinOpeningLine) {
+            scroll.velocity = 0
+        }
         scroll.viewportHeight = viewportHeight
-        scroll.tick(dt: dt, desiredSpeed: speed, settleOverscroll: !scroll.dragging)
+        scroll.tick(dt: dt, desiredSpeed: advance, settleOverscroll: !scroll.dragging)
+        holdOpeningLine(panelHeight: panelHeight, targetHeight: settings.height)
         if settings.loopScript, scroll.atEnd, speed > 0, !scroll.dragging, scroll.cueTarget == nil {
             scroll.offset = 0
         }

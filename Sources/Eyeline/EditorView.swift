@@ -92,7 +92,8 @@ struct EditorView: View {
             Button("Cancel", role: .cancel) {}
         }
         .onAppear {
-            guard !touring, !UserDefaults.standard.bool(forKey: "eyeline.onboarding.done") else { return }
+            let testing = ProcessInfo.processInfo.arguments.contains("--uitest")
+            guard !touring, !testing, !UserDefaults.standard.bool(forKey: "eyeline.onboarding.done") else { return }
             showOnboarding = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .eyelineShowOnboarding)) { _ in

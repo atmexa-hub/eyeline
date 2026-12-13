@@ -130,6 +130,7 @@ final class GlobalShortcuts {
             Spec(id: 4, action: "next", name: "Next cue", detail: "Jumps to the next section.", keys: ["⌃", "⌥", "→"], keyCode: UInt32(kVK_RightArrow), modifiers: modifiers),
             Spec(id: 5, action: "previous", name: "Previous cue", detail: "Jumps to the previous section.", keys: ["⌃", "⌥", "←"], keyCode: UInt32(kVK_LeftArrow), modifiers: modifiers),
             Spec(id: 6, action: "toggle", name: "Show or hide", detail: "Opens the prompter, or closes it and brings the editor back.", keys: ["⌃", "⌥", "P"], keyCode: UInt32(kVK_ANSI_P), modifiers: modifiers),
+            Spec(id: 7, action: "stop", name: "Stop prompter", detail: "Closes the prompter from any app and leaves the dashboard.", keys: ["⌘", "⇧", "."], keyCode: UInt32(kVK_ANSI_Period), modifiers: UInt32(cmdKey) | UInt32(shiftKey)),
         ]
         specs = defaults
     }
@@ -188,6 +189,7 @@ final class GlobalShortcuts {
         case 4: session.nextCue()
         case 5: session.previousCue()
         case 6: session.toggle()
+        case 7: session.stop()
         default: break
         }
     }

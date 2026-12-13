@@ -34,11 +34,32 @@ final class AppModel {
         scripts = ScriptStore()
         session = PrompterSession()
         scripts.load()
+        if ProcessInfo.processInfo.arguments.contains("--uitest") {
+            UserDefaults.standard.set(true, forKey: "eyeline.onboarding.done")
+            settings.countdownSeconds = 2
+            settings.scrollMode = .manual
+            settings.voiceEnabled = false
+            settings.hideFromCapture = false
+            let args = ProcessInfo.processInfo.arguments
+            if let index = args.firstIndex(of: "--uitest-width"), index + 1 < args.count, let width = Double(args[index + 1]) {
+                settings.width = width
+            }
+            if let index = args.firstIndex(of: "--uitest-height"), index + 1 < args.count, let height = Double(args[index + 1]) {
+                settings.height = height
+            }
+            if let index = scripts.scripts.indices.first {
+                scripts.scripts[index].title = "UI Test"
+                scripts.scripts[index].body = "OPENING\nSecond row stays below the marker.\nThird row is further down.\nFourth row is not the start."
+                scripts.selectedID = scripts.scripts[index].id
+            }
+        }
     }
 
     func showEditor() {
         NSApp.activate()
-        if let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "eyeline.editor" }) {
+        if let window = NSApp.windows.first(where: {
+            $0.identifier?.rawValue == "eyeline.editor" || $0.title == "Eyeline"
+        }) {
             window.makeKeyAndOrderFront(nil)
             return
         }

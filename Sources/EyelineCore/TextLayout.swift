@@ -191,9 +191,19 @@ public enum TextLayout {
         return spans.count - 1
     }
 
-    /// Scroll offset that puts the first line on the eyeline, not partway through the script.
+    /// The first line is padded so it already sits on the marker. The opening offset is therefore zero.
+    /// A measured line position must not be subtracted from the marker: that measurement is often still
+    /// in screen coordinates, or from the small countdown window, and scrolls the script down by several rows.
     public static func openingOffset(firstLineTop: Double, guide: Double) -> Double {
-        max(0, firstLineTop - guide)
+        if abs(firstLineTop - guide) <= max(guide, 1) * 0.35 {
+            return 0
+        }
+        return 0
+    }
+
+    /// Scrolling stays off through the countdown and until the panel has finished opening at its real size.
+    public static func mayAdvance(isLive: Bool, holdingOpeningLine: Bool) -> Bool {
+        isLive && !holdingOpeningLine
     }
 
     /// True when the first line covers the reading marker at this offset.

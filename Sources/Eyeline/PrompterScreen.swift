@@ -130,6 +130,8 @@ struct PrompterScreen: View {
                     .frame(maxHeight: .infinity, alignment: .top)
                     .padding(.top, placement.bandTop + probe.lineHeight + 8)
             }
+            markerProbe(session: session, placement: placement)
+                .allowsHitTesting(false)
             if let value = session.countdownValue {
                 countdown(value)
                     .allowsHitTesting(false)
@@ -275,7 +277,6 @@ struct PrompterScreen: View {
         .onPreferenceChange(RowKey.self) { rows in
             if rows != session.rowMetrics {
                 session.rowMetrics = rows
-                session.alignOpeningLine()
             }
         }
         .onPreferenceChange(ContentHeightKey.self) { height in
@@ -450,6 +451,35 @@ struct PrompterScreen: View {
         return hasher.finalize()
     }
 
+    private func markerProbe(session: PrompterSession, placement: GuidePlacement) -> some View {
+        let label = markerText(session: session, placement: placement)
+        return Text(label.isEmpty ? " " : label)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.white.opacity(0.02))
+            .accessibilityIdentifier("eyeline.markerLine")
+            .accessibilityLabel(label)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, placement.bandTop)
+            .allowsHitTesting(false)
+    }
+
+    private func markerText(session: PrompterSession, placement: GuidePlacement) -> String {
+        let guide = placement.bandTop + placement.bandHeight * 0.45
+        let offset = session.scroll.displayOffset
+        var best = ""
+        var bestDistance = Double.greatestFiniteMagnitude
+        for row in session.rowMetrics where !row.text.isEmpty {
+            let mid = row.top - offset + row.height * 0.5
+            let distance = abs(mid - guide)
+            if distance < bestDistance {
+                bestDistance = distance
+                best = row.text
+            }
+        }
+        if session.rowMetrics.isEmpty { return "" }
+        return best
+    }
+
     private func countdown(_ value: Int) -> some View {
         Text("\(value)")
             .font(.system(size: 92, weight: .semibold, design: .rounded))
@@ -467,23 +497,12 @@ struct PrompterScreen: View {
         let room = max(72, size.height - placement.bandTop - placement.bandHeight - 52)
         return VStack(spacing: 8) {
             Spacer(minLength: 0)
-            if quickOpen && barVisible {
+            if session.quickSettingsOpen {
                 QuickSettingsCard(presetName: $presetName)
                     .frame(maxWidth: min(size.width - 24, 360), maxHeight: min(room, 280))
+                    .padding(.bottom, 52)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            controlBar(session: session)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background {
-                    Capsule(style: .continuous)
-                        .fill(.ultraThinMaterial)
-                        .overlay { Capsule(style: .continuous).strokeBorder(.white.opacity(0.22), lineWidth: 0.6) }
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                .opacity(barVisible ? 1 : 0)
-                .allowsHitTesting(barVisible)
         }
         .animation(.easeInOut(duration: 0.28), value: quickOpen)
     }

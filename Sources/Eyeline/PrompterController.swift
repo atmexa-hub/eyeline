@@ -22,6 +22,11 @@ final class PrompterController: NSObject, NSWindowDelegate {
     private var moving = false
     private var chromeKey = ""
     private var appliedMicrophone = ""
+    private var chromeCoolAt: Date?
+    private var globalMouse: Any?
+    private var localMouse: Any?
+    private var globalKeys: Any?
+    private var localKeys: Any?
     var logicalFrame: CGRect = .zero
 
     private var xSpring = DampedSpring(value: 0, response: 0.42, dampingFraction: 0.84)
@@ -45,6 +50,7 @@ final class PrompterController: NSObject, NSWindowDelegate {
             queue: .main,
             using: Self.screenParametersChanged
         )
+        installMonitors()
     }
 
     /// NotificationCenter invokes this on the main queue. Keep it nonisolated so the call itself is not a main-actor hop.
@@ -297,6 +303,8 @@ final class PrompterController: NSObject, NSWindowDelegate {
         }
         if !closing {
             session.tick(dt: dt)
+            trackPointer()
+            refreshStrip()
         }
         if !resizing && !moving {
             if reduceMotion {
@@ -375,7 +383,9 @@ final class PrompterController: NSObject, NSWindowDelegate {
         created.hasShadow = false
         CaptureVisibility.apply(to: created)
         created.isMovable = false
+        created.ignoresMouseEvents = false
         created.acceptsMouseMovedEvents = true
+        created.setAccessibilityIdentifier("eyeline.prompter")
         created.titleVisibility = .hidden
         created.titlebarAppearsTransparent = true
         created.isExcludedFromWindowsMenu = true
@@ -402,9 +412,96 @@ final class PrompterController: NSObject, NSWindowDelegate {
         panel.styleMask = mask
         panel.isMovableByWindowBackground = false
         panel.isMovable = false
+        panel.ignoresMouseEvents = false
+        panel.acceptsMouseMovedEvents = true
         panel.hasShadow = false
         CaptureVisibility.apply(to: panel)
         panel.invalidateShadow()
+    }
+
+    private func installMonitors() {
+        guard globalMouse == nil else { return }
+        let movement: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        globalMouse = NSEvent.addGlobalMonitorForEvents(matching: movement) { _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { PrompterController.instance?.trackPointer() }
+            }
+        }
+        localMouse = NSEvent.addLocalMonitorForEvents(matching: movement) { event in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { PrompterController.instance?.trackPointer() }
+            }
+            return event
+        }
+        let keys: NSEvent.EventTypeMask = [.keyDown]
+        globalKeys = NSEvent.addGlobalMonitorForEvents(matching: keys) { event in
+            let code = event.keyCode
+            let flags = event.modifierFlags
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { _ = PrompterController.instance?.handlePromptKey(code: code, flags: flags) }
+            }
+        }
+        localKeys = NSEvent.addLocalMonitorForEvents(matching: keys) { event in
+            let code = event.keyCode
+            let flags = event.modifierFlags
+            let handled = MainActor.assumeIsolated {
+                PrompterController.instance?.handlePromptKey(code: code, flags: flags) ?? false
+            }
+            return handled ? nil : event
+        }
+    }
+
+    /// Screen-coordinate hit test. A non-activating panel does not get mouseMoved just because it has a tracking area.
+    func trackPointer() {
+        guard session.phase == .live, let panel, panel.isVisible else {
+            if session.chromeHot { session.chromeHot = false }
+            return
+        }
+        let mouse = NSEvent.mouseLocation
+        let frame = panel.frame.insetBy(dx: -8, dy: -10)
+        guard frame.contains(mouse) else {
+            if session.chromeHot { session.chromeHot = false }
+            return
+        }
+        let strip = panel.frame.minY + 76
+        let hot = mouse.y <= strip
+        if session.chromeHot != hot { session.chromeHot = hot }
+    }
+
+    func handlePromptKey(code: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
+        guard session.isPresenting else { return false }
+        let mods = flags.intersection(.deviceIndependentFlagsMask)
+        if code == 47, mods.contains(.command), mods.contains(.shift) {
+            session.stop()
+            return true
+        }
+        if !mods.intersection([.command, .control, .option]).isEmpty { return false }
+        switch code {
+        case 53:
+            session.stop()
+            return true
+        case 49:
+            session.pauseOrResume()
+            return true
+        case 15:
+            session.restart()
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func refreshStrip() {
+        let wants = session.phase == .live && (session.chromeHot || session.quickSettingsOpen || session.hovering)
+        if wants {
+            chromeCoolAt = nil
+            container?.setStrip(visible: true, paused: session.latchedPause)
+            return
+        }
+        if chromeCoolAt == nil { chromeCoolAt = Date() }
+        if let chromeCoolAt, Date().timeIntervalSince(chromeCoolAt) >= 1.5 {
+            container?.setStrip(visible: false, paused: session.latchedPause)
+        }
     }
 
     private func chooseScreen() -> NSScreen? {
@@ -618,14 +715,122 @@ final class PrompterPanel: NSPanel {
 }
 
 final class PrompterHost: NSHostingView<PrompterScreen> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func mouseDown(with event: NSEvent) {
-        window?.makeKey()
         super.mouseDown(with: event)
+    }
+}
+
+final class FirstMouseButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+final class HoverStrip: NSVisualEffectView {
+    let stopButton = FirstMouseButton()
+    let pauseButton = FirstMouseButton()
+    let restartButton = FirstMouseButton()
+    let quickButton = FirstMouseButton()
+    let dockButton = FirstMouseButton()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        material = .hudWindow
+        blendingMode = .withinWindow
+        state = .active
+        wantsLayer = true
+        layer?.cornerRadius = 16
+        layer?.borderWidth = 0.6
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
+        isHidden = true
+        alphaValue = 0
+        setAccessibilityIdentifier("eyeline.hoverBar")
+        _ = make("pause.fill", "Pause", "eyeline.pause", #selector(pause))
+        _ = make("arrow.counterclockwise", "Restart", "eyeline.restart", #selector(restart))
+        _ = make("slider.horizontal.3", "Quick Settings", "eyeline.quick", #selector(quick))
+        _ = make("rectangle.topthird.inset.filled", "Dock under camera", "eyeline.dock", #selector(dock))
+        _ = make("xmark", "Stop", "eyeline.stop", #selector(stopPrompter))
+        let stack = NSStackView(views: [pauseButton, restartButton, quickButton, dockButton, stopButton])
+        stack.orientation = .horizontal
+        stack.spacing = 6
+        stack.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, alphaValue > 0.2 else { return nil }
+        return super.hitTest(point)
+    }
+
+    func setPaused(_ paused: Bool) {
+        let name = paused ? "play.fill" : "pause.fill"
+        pauseButton.image = NSImage(systemSymbolName: name, accessibilityDescription: paused ? "Play" : "Pause")
+        pauseButton.setAccessibilityLabel(paused ? "Play" : "Pause")
+    }
+
+    private func make(_ symbol: String, _ label: String, _ identifier: String, _ action: Selector) -> NSButton {
+        let button: FirstMouseButton
+        switch identifier {
+        case "eyeline.pause": button = pauseButton
+        case "eyeline.restart": button = restartButton
+        case "eyeline.quick": button = quickButton
+        case "eyeline.dock": button = dockButton
+        default: button = stopButton
+        }
+        button.bezelStyle = .recessed
+        button.isBordered = false
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        button.imageScaling = .scaleProportionallyDown
+        button.target = self
+        button.action = action
+        button.setAccessibilityIdentifier(identifier)
+        button.setAccessibilityLabel(label)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        return button
+    }
+
+    @objc private func stopPrompter() {
+        MainActor.assumeIsolated { AppModel.shared.session.stop() }
+    }
+
+    @objc private func pause() {
+        MainActor.assumeIsolated { AppModel.shared.session.pauseOrResume() }
+    }
+
+    @objc private func restart() {
+        MainActor.assumeIsolated { AppModel.shared.session.restart() }
+    }
+
+    @objc private func dock() {
+        MainActor.assumeIsolated { AppModel.shared.settings.floating = false }
+    }
+
+    @objc private func quick() {
+        MainActor.assumeIsolated {
+            let session = AppModel.shared.session
+            session.quickSettingsOpen.toggle()
+            session.chromeHot = true
+        }
     }
 }
 
 final class PrompterContainer: NSView {
     let hosting: PrompterHost
+    let strip = HoverStrip(frame: .zero)
     var resizeDrag: ResizeDrag?
     private var tracking: NSTrackingArea?
 
@@ -633,6 +838,32 @@ final class PrompterContainer: NSView {
         self.hosting = hosting
         super.init(frame: hosting.bounds)
         addSubview(hosting)
+        addSubview(strip)
+    }
+
+    private var stripShown = false
+
+    func setStrip(visible: Bool, paused: Bool) {
+        strip.setPaused(paused)
+        guard visible != stripShown else { return }
+        stripShown = visible
+        if visible {
+            strip.isHidden = false
+            strip.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.22
+                self.strip.animator().alphaValue = 1
+            }
+        } else {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.3
+                self.strip.animator().alphaValue = 0
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { [weak self] in
+                guard let self, !self.stripShown else { return }
+                self.strip.isHidden = true
+            }
+        }
     }
 
     @available(*, unavailable)
@@ -643,6 +874,8 @@ final class PrompterContainer: NSView {
     override func layout() {
         super.layout()
         hosting.frame = bounds
+        let width = min(bounds.width - 24, 280)
+        strip.frame = NSRect(x: (bounds.width - width) / 2, y: 12, width: max(width, 40), height: 36)
     }
 
     override func updateTrackingAreas() {
@@ -661,6 +894,10 @@ final class PrompterContainer: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
+        if !strip.isHidden, strip.alphaValue > 0.2, strip.frame.contains(local) {
+            let hit = strip.hitTest(strip.convert(local, from: self))
+            if hit != nil { return hit }
+        }
         if !edges(at: local).isEmpty {
             return self
         }

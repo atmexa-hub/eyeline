@@ -49,6 +49,27 @@ jobs:
             exit 1
           fi
 
+      - name: UI tests
+        run: |
+          set -euo pipefail
+          mkdir -p "$PWD/dist/uitest"
+          printf '%s\n' "$PWD/dist/Eyeline.app" > /tmp/eyeline-app-path
+          printf '%s\n' "$PWD/dist/uitest" > /tmp/eyeline-shots-path
+          xcodebuild test \
+            -project EyelineUITests/EyelineUITests.xcodeproj \
+            -scheme EyelineUITests \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$PWD/.build/uitest" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uitest-screenshots
+          path: dist/uitest/
+          if-no-files-found: warn
+
       - name: Upload Eyeline.dmg
         uses: actions/upload-artifact@v4
         with:

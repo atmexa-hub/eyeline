@@ -154,10 +154,14 @@ enum CoreChecks {
             "opening line covers the marker"
         )
         let rescued = TextLayout.openingOffset(firstLineTop: 0, guide: 90)
-        expect(rescued == 0, "negative offsets are not used to hide the opening")
+        expect(rescued == 0, "a new play does not restore a measured offset")
+        expect(TextLayout.openingOffset(firstLineTop: 740, guide: 90) == 0, "a screen-space measurement must not skip rows")
+        expect(!TextLayout.mayAdvance(isLive: false, holdingOpeningLine: true), "countdown does not scroll")
+        expect(!TextLayout.mayAdvance(isLive: true, holdingOpeningLine: true), "hold the first line until the panel is full size")
+        expect(TextLayout.mayAdvance(isLive: true, holdingOpeningLine: false), "scroll only after the first line is seated")
         expect(
-            TextLayout.openingLineIsOnMarker(firstLineTop: 240, lineHeight: 32, guide: 90, offset: TextLayout.openingOffset(firstLineTop: 240, guide: 90)),
-            "a later first-line measurement still lands on the marker"
+            TextLayout.openingLineIsOnMarker(firstLineTop: guide.bandTop, lineHeight: 40, guide: guide.bandTop, offset: 0),
+            "padding the first line to the marker needs no extra scroll"
         )
 
         expect(ScrollPolicy.pointsPerSecond(mode: .manual, base: 40, voiceOpen: true, paused: false, adaptive: true, level: 1) == 0, "manual holds")
