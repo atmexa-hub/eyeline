@@ -197,6 +197,11 @@ struct HUDBackground: NSViewRepresentable {
     }
 }
 
+enum EyelineTint {
+    static let copper = Color(red: 0.86, green: 0.45, blue: 0.22)
+    static let ink = Color(red: 0.08, green: 0.08, blue: 0.09)
+}
+
 enum CaptureVisibility {
     /// Screenshots and screen recording can see the windows only when this is set.
     /// Normal launches stay hidden from capture.
@@ -205,7 +210,9 @@ enum CaptureVisibility {
     }
 
     static var sharingType: NSWindow.SharingType {
-        allowsCapture ? .readOnly : .none
+        if allowsCapture { return .readOnly }
+        let hide = MainActor.assumeIsolated { AppModel.shared.settings.hideFromCapture }
+        return hide ? .none : .readOnly
     }
 
     static func apply(to window: NSWindow) {

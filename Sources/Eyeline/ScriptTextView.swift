@@ -7,6 +7,7 @@ struct ScriptTextEditor: NSViewRepresentable {
     var scrollUTF16: Int
     var selectionToken: Int
     var selectionUTF16: Int
+    var fontSize: CGFloat = 16
     var onSelection: (Int) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -29,7 +30,7 @@ struct ScriptTextEditor: NSViewRepresentable {
         textView.drawsBackground = false
         textView.textColor = .labelColor
         textView.insertionPointColor = .labelColor
-        textView.font = .systemFont(ofSize: 16, weight: .regular)
+        textView.font = .systemFont(ofSize: fontSize, weight: .regular)
         textView.textContainerInset = NSSize(width: 18, height: 16)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
@@ -63,6 +64,10 @@ struct ScriptTextEditor: NSViewRepresentable {
             textView.setSelectedRange(range)
             textView.scrollRangeToVisible(range)
             context.coordinator.lastScrollToken = scrollToken
+        }
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .regular)
+        if textView.font?.pointSize != fontSize {
+            textView.font = font
         }
         if context.coordinator.lastSelectionToken != selectionToken {
             let length = (text as NSString).length
