@@ -39,15 +39,6 @@ final class PrompterUITests: XCTestCase {
         return app
     }
 
-    private func postClick(_ point: CGPoint) {
-        CGWarpMouseCursorPosition(point)
-        let source = CGEventSource(stateID: .combinedSessionState)
-        guard let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
-              let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else { return }
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
-    }
-
     private func shotsDirectory() -> URL {
         let path = (try? String(contentsOf: URL(fileURLWithPath: "/tmp/eyeline-shots-path"), encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? "/tmp/eyeline-uitest"
@@ -114,16 +105,7 @@ final class PrompterUITests: XCTestCase {
         XCTAssertTrue(stop.waitForExistence(timeout: 4), "the hover bar Stop button did not appear")
         save("hover-bar")
         let frame = stop.frame
-        stop.hover()
-        let mouse = NSEvent.mouseLocation
-        let screenHeight = NSScreen.screens.map(\.frame.maxY).max() ?? frame.maxY
-        postClick(CGPoint(x: mouse.x, y: screenHeight - mouse.y))
-        if marker(app).exists {
-            postClick(CGPoint(x: frame.midX, y: frame.midY))
-        }
-        if marker(app).exists {
-            postClick(mouse)
-        }
+        stop.click()
         let markerGone = marker(app)
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: markerGone)
         let result = XCTWaiter.wait(for: [closed], timeout: 4)

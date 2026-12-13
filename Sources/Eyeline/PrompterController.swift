@@ -734,7 +734,21 @@ final class PrompterHost: NSHostingView<PrompterScreen> {
     }
 }
 
+final class FirstMouseCell: NSButtonCell {
+    override func accessibilityPerformPress() -> Bool {
+        (controlView as? FirstMouseButton)?.send()
+        return true
+    }
+}
+
 final class FirstMouseButton: NSButton {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        cell = FirstMouseCell()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     /// A non-activating panel never becomes key, so the normal click waits for a
