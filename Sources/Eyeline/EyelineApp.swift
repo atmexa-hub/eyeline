@@ -131,14 +131,15 @@ final class PrompterStatusItem: NSObject, NSMenuDelegate {
     }
 
     nonisolated func menuWillOpen(_ menu: NSMenu) {
+        nonisolated(unsafe) let opened = menu
         MainActor.assumeIsolated {
-            menu.removeAllItems()
-            menu.addItem(self.actionItem("Stop Prompter", #selector(self.stop)))
-            menu.addItem(self.actionItem("Pause or Play", #selector(self.pause)))
-            menu.addItem(self.actionItem("Restart", #selector(self.restart)))
-            menu.addItem(.separator())
-            menu.addItem(self.actionItem("Open Editor", #selector(self.openEditor)))
-            menu.addItem(self.actionItem("Quit Eyeline", #selector(self.quit)))
+            opened.removeAllItems()
+            opened.addItem(self.actionItem("Stop Prompter", #selector(self.stop)))
+            opened.addItem(self.actionItem("Pause or Play", #selector(self.pause)))
+            opened.addItem(self.actionItem("Restart", #selector(self.restart)))
+            opened.addItem(.separator())
+            opened.addItem(self.actionItem("Open Editor", #selector(self.openEditor)))
+            opened.addItem(self.actionItem("Quit Eyeline", #selector(self.quit)))
         }
     }
 
