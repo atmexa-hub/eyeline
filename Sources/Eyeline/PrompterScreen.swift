@@ -384,7 +384,7 @@ struct PrompterScreen: View {
     }
 }
 
-struct ScriptCanvas: View, Equatable {
+struct ScriptCanvas: View, @MainActor Equatable {
     var token: Int
     var layout: PromptLayout
     var settings: PrompterSettings

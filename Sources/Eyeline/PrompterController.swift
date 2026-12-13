@@ -230,7 +230,7 @@ final class PrompterController: NSObject, NSWindowDelegate {
     }
 
     func handleKey(code: UInt16, modifiers: NSEvent.ModifierFlags) {
-        guard session.phase == .live || session.phase == .countdown else { return }
+        guard session.phase == .live || session.countdownValue != nil else { return }
         let option = modifiers.contains(.option)
         switch code {
         case 126:
@@ -540,6 +540,11 @@ struct ResizeDrag {
     var mouse: CGPoint
 }
 
+private func sessionIsCountingDown(_ phase: PrompterSession.Phase) -> Bool {
+    if case .countdown = phase { return true }
+    return false
+}
+
 final class PrompterPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -618,7 +623,7 @@ final class PrompterContainer: NSView {
         if controlStrip(local) {
             return hosting.hitTest(hosting.convert(point, from: superview))
         }
-        if phase == .live || phase == .countdown { return self }
+        if phase == .live || sessionIsCountingDown(phase) { return self }
         return hosting.hitTest(hosting.convert(point, from: superview))
     }
 

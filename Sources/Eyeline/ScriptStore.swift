@@ -424,7 +424,7 @@ private final class ExportFormatWatcher: NSObject {
         self.baseName = baseName
     }
 
-    @objc func changed(_ sender: NSPopUpButton) {
+    @MainActor @objc func changed(_ sender: NSPopUpButton) {
         let raw = sender.selectedItem?.representedObject as? String ?? "txt"
         let ext = DocumentKind(rawValue: raw)?.pathExtension ?? "txt"
         panel.nameFieldStringValue = baseName + "." + ext

@@ -1,3 +1,4 @@
+import AppKit
 import EyelineCore
 import Foundation
 import Observation
@@ -271,6 +272,8 @@ final class PrompterSession {
             if latchedPause {
                 scroll.velocity = 0
             }
+        case .collapsed:
+            expand()
         }
     }
 
