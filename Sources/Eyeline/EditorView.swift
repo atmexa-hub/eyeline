@@ -93,6 +93,7 @@ struct EditorView: View {
         }
         .onAppear {
             let testing = ProcessInfo.processInfo.arguments.contains("--uitest")
+                || ProcessInfo.processInfo.environment["EYELINE_UITEST"] == "1"
             guard !touring, !testing, !UserDefaults.standard.bool(forKey: "eyeline.onboarding.done") else { return }
             showOnboarding = true
         }

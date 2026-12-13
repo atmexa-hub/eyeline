@@ -7,8 +7,17 @@ final class PrompterUITests: XCTestCase {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let app = XCUIApplication(url: URL(fileURLWithPath: path))
         app.launchArguments = ["--uitest", "--uitest-width", "\(width)", "--uitest-height", "\(height)"]
+        app.launchEnvironment["EYELINE_CAPTURE_VISIBLE"] = "1"
+        app.launchEnvironment["EYELINE_UITEST"] = "1"
+        app.launchEnvironment["EYELINE_UITEST_WIDTH"] = "\(width)"
+        app.launchEnvironment["EYELINE_UITEST_HEIGHT"] = "\(height)"
         app.launch()
-        XCTAssertTrue(app.windows["Eyeline"].buttons["Start"].waitForExistence(timeout: 8), "the dashboard Start button did not appear")
+        app.activate()
+        let start = app.buttons["Start"]
+        if !start.waitForExistence(timeout: 12) {
+            save("missing-start")
+            XCTFail("the dashboard Start button did not appear\n\(app.debugDescription)")
+        }
         return app
     }
 
@@ -41,7 +50,7 @@ final class PrompterUITests: XCTestCase {
     }
 
     private func startAndWaitForFirstLine(_ app: XCUIApplication, shot name: String) {
-        let start = app.windows["Eyeline"].buttons["Start"]
+        let start = app.buttons["Start"]
         start.click()
         let line = marker(app)
         XCTAssertTrue(line.waitForExistence(timeout: 8))

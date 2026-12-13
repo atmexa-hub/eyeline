@@ -34,17 +34,18 @@ final class AppModel {
         scripts = ScriptStore()
         session = PrompterSession()
         scripts.load()
-        if ProcessInfo.processInfo.arguments.contains("--uitest") {
+        let args = ProcessInfo.processInfo.arguments
+        let env = ProcessInfo.processInfo.environment
+        if args.contains("--uitest") || env["EYELINE_UITEST"] == "1" {
             UserDefaults.standard.set(true, forKey: "eyeline.onboarding.done")
             settings.countdownSeconds = 2
             settings.scrollMode = .manual
             settings.voiceEnabled = false
             settings.hideFromCapture = false
-            let args = ProcessInfo.processInfo.arguments
-            if let index = args.firstIndex(of: "--uitest-width"), index + 1 < args.count, let width = Double(args[index + 1]) {
+            if let width = Self.uitestNumber(flag: "--uitest-width", args: args, env: env["EYELINE_UITEST_WIDTH"]) {
                 settings.width = width
             }
-            if let index = args.firstIndex(of: "--uitest-height"), index + 1 < args.count, let height = Double(args[index + 1]) {
+            if let height = Self.uitestNumber(flag: "--uitest-height", args: args, env: env["EYELINE_UITEST_HEIGHT"]) {
                 settings.height = height
             }
             if let index = scripts.scripts.indices.first {
@@ -53,6 +54,14 @@ final class AppModel {
                 scripts.selectedID = scripts.scripts[index].id
             }
         }
+    }
+
+    private static func uitestNumber(flag: String, args: [String], env: String?) -> Double? {
+        if let env, let value = Double(env) { return value }
+        if let index = args.firstIndex(of: flag), index + 1 < args.count, let value = Double(args[index + 1]) {
+            return value
+        }
+        return nil
     }
 
     func showEditor() {
