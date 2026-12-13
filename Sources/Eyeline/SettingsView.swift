@@ -3,166 +3,288 @@ import AVFoundation
 import EyelineCore
 import SwiftUI
 
-struct SettingsView: View {
-    @Environment(AppModel.self) private var model
-    @State private var devices: [MicDevice] = []
-    @State private var previewing = false
+enum SettingsPage: Int, CaseIterable, Identifiable {
+    case general
+    case prompter
+    case voice
+    case appearance
+    case shortcuts
+    case about
 
-    @State private var tab = 0
+    var id: Int { rawValue }
 
-    var body: some View {
-        TabView(selection: tabSelection) {
-            ScrollView(.vertical) {
-                prompter
-                    .frame(maxWidth: .infinity, minHeight: 720, alignment: .top)
-            }
-            .tabItem { Label("Prompter", systemImage: "rectangle.topthird.inset.filled") }
-            .tag(0)
-            ScrollView(.vertical) {
-                voice
-            }
-            .tabItem { Label("Voice", systemImage: "waveform") }
-            .tag(1)
-            ScrollView(.vertical) {
-                shortcuts
-            }
-            .tabItem { Label("Shortcuts", systemImage: "keyboard") }
-            .tag(2)
-            ScrollView(.vertical) {
-                privacy
-            }
-            .tabItem { Label("Privacy", systemImage: "lock") }
-            .tag(3)
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .prompter: "Prompter"
+        case .voice: "Voice"
+        case .appearance: "Appearance"
+        case .shortcuts: "Shortcuts"
+        case .about: "About"
         }
-        .frame(width: 560, height: 560)
-        .background(CaptureShield(role: "settings"))
     }
 
-    /// Normal use keeps the first tab selected. `--tour` can point this at each tab.
-    private var tabSelection: Binding<Int> {
-        Binding(
-            get: {
-                if TourDriver.shared.active {
-                    return TourDriver.shared.settingsTab
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .prompter: "text.aligncenter"
+        case .voice: "waveform"
+        case .appearance: "paintpalette"
+        case .shortcuts: "keyboard"
+        case .about: "info.circle"
+        }
+    }
+
+    static func tourPage(_ tab: Int) -> SettingsPage {
+        switch tab {
+        case 0: .prompter
+        case 1: .voice
+        case 2: .shortcuts
+        case 3: .general
+        default: .prompter
+        }
+    }
+
+    var previewsPanel: Bool {
+        self == .prompter || self == .appearance
+    }
+}
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var page: SettingsPage = .general
+    @State private var devices: [MicDevice] = []
+    @State private var previewing = false
+    @State private var updateNote = ""
+    @State private var presetName = ""
+    @State private var recordingID: UInt32?
+    @State private var catcher: ChordCatcher?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            List(selection: pageSelection) {
+                ForEach(SettingsPage.allCases) { item in
+                    Label(item.title, systemImage: item.symbol)
+                        .tag(item)
                 }
-                return tab
-            },
-            set: { tab = $0 }
+            }
+            .listStyle(.sidebar)
+            .frame(width: 196)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(resolvedPage.title)
+                        .font(.system(size: 22, weight: .semibold))
+                    pageBody
+                }
+                .frame(maxWidth: 540, alignment: .leading)
+                .padding(22)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(width: 780, height: 600)
+        .background(settingsChrome)
+        .preferredColorScheme(scheme)
+        .background(CaptureShield(role: "settings"))
+        .onAppear {
+            refreshDevices()
+            syncPreview(resolvedPage)
+        }
+        .onChange(of: resolvedPage) { _, newValue in
+            syncPreview(newValue)
+        }
+        .onDisappear {
+            catcher?.stop()
+            model.session.endSettingsPreview()
+            if previewing, !model.session.isPresenting {
+                VoiceMonitor.shared.stop()
+                previewing = false
+            }
+        }
+    }
+
+    private var scheme: ColorScheme? {
+        switch model.settings.appearance {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    private var resolvedPage: SettingsPage {
+        if TourDriver.shared.active || ProcessInfo.processInfo.arguments.contains("--tour") {
+            return SettingsPage.tourPage(TourDriver.shared.settingsTab)
+        }
+        return page
+    }
+
+    private var pageSelection: Binding<SettingsPage> {
+        Binding(
+            get: { resolvedPage },
+            set: { page = $0 }
         )
     }
 
-    private var prompter: some View {
-        Form {
-            Section("Window") {
-                LabeledContent("Width") {
+    @ViewBuilder
+    private var settingsChrome: some View {
+        #if EYELINE_LIQUID_GLASS
+        if #available(macOS 26, *) {
+            Color.clear.glassEffect(.regular, in: Rectangle())
+        } else {
+            Rectangle().fill(.regularMaterial)
+        }
+        #else
+        Rectangle().fill(.regularMaterial)
+        #endif
+    }
+
+    @ViewBuilder
+    private var pageBody: some View {
+        switch resolvedPage {
+        case .general: general
+        case .prompter: prompter
+        case .voice: voice
+        case .appearance: appearance
+        case .shortcuts: shortcuts
+        case .about: about
+        }
+    }
+
+    private var general: some View {
+        settingsForm {
+            Section("Startup") {
+                Toggle("Launch at login", isOn: model.binding(\.launchAtLogin))
+                Toggle("Countdown before start", isOn: model.binding(\.countdownEnabled))
+                LabeledContent("Countdown") {
                     HStack {
-                        Slider(value: model.binding(\.width), in: 320...1400)
-                        Text("\(Int(model.settings.width.rounded()))")
+                        Slider(value: countdownBinding, in: 0...10, step: 1)
+                        Text("\(model.settings.countdownSeconds)s")
                             .monospacedDigit()
-                            .frame(width: 44, alignment: .trailing)
+                            .frame(width: 32, alignment: .trailing)
                     }
                 }
-                LabeledContent("Height") {
-                    HStack {
-                        Slider(value: model.binding(\.height), in: 160...900)
-                        Text("\(Int(model.settings.height.rounded()))")
-                            .monospacedDigit()
-                            .frame(width: 44, alignment: .trailing)
+                Picker("Open in", selection: model.binding(\.floating)) {
+                    Text("Notch").tag(false)
+                    Text("Floating").tag(true)
+                }
+                .pickerStyle(.segmented)
+            }
+            Section("Privacy") {
+                Toggle("Hide from screen sharing", isOn: model.binding(\.hideFromCapture))
+                Text("When this is on, the prompter, the editor, and Settings stay out of screen shares, screenshots, and recordings. The speaking light is drawn inside the panel, in that same window.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Button("Microphone Privacy Settings…") {
+                    model.openMicrophonePrivacy()
+                }
+            }
+            Section("Display") {
+                Picker("Screen", selection: model.binding(\.displayID)) {
+                    Text("Automatic").tag("")
+                    ForEach(PrompterController.displayOptions(), id: \.id) { display in
+                        Text(display.name).tag(display.id)
                     }
                 }
-                Toggle("Floating window", isOn: model.binding(\.floating))
-                Text("The notch panel stays black so it disappears into the camera housing. Floating mode is a glass window you can park anywhere, including on a classic teleprompter rig.")
+                Text("The notch panel opens on this display. A floating window can still be dragged onto any screen, and it remembers where you left it.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
-            Section("Text") {
-                LabeledContent("Size") {
-                    HStack {
-                        Slider(value: model.binding(\.textSize), in: 16...80)
-                        Text("\(Int(model.settings.textSize.rounded()))")
-                            .monospacedDigit()
-                            .frame(width: 44, alignment: .trailing)
-                    }
+            Section("Accessibility") {
+                Toggle("Larger text", isOn: model.binding(\.largerText))
+                Toggle("Reduce motion", isOn: model.binding(\.reduceMotion))
+                Picker("Appearance", selection: model.binding(\.appearance)) {
+                    Text("System").tag(AppearanceMode.system)
+                    Text("Light").tag(AppearanceMode.light)
+                    Text("Dark").tag(AppearanceMode.dark)
                 }
-                Picker("Alignment", selection: model.binding(\.alignment)) {
-                    Text("Center").tag(ScriptAlignment.center)
-                    Text("Leading").tag(ScriptAlignment.leading)
-                }
-                LabeledContent("Color") {
-                    HStack(spacing: 8) {
-                        colorSwatches(selection: model.binding(\.textColor))
-                        ColorPicker("", selection: textColorBinding, supportsOpacity: false)
-                            .labelsHidden()
-                    }
-                }
-                Toggle("Mirror horizontally", isOn: model.binding(\.mirrorText))
-                Toggle("Loop at the end", isOn: model.binding(\.loopScript))
+                .pickerStyle(.segmented)
             }
-            Section("Scroll") {
-                LabeledContent("Speed") {
-                    HStack {
-                        Slider(
-                            value: Binding(
+        }
+    }
+
+    private var prompter: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            PromptLivePreview()
+            settingsForm {
+                Section("Placement") {
+                    Picker("Mode", selection: model.binding(\.floating)) {
+                        Text("Notch").tag(false)
+                        Text("Floating").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    LabeledContent("Size preset") {
+                        HStack {
+                            Slider(
+                                value: Binding(
+                                    get: { model.settings.sizeScale },
+                                    set: { model.settings.applySizePreset($0) }
+                                ),
+                                in: 0.9...1.4
+                            )
+                            Text("\(Int((model.settings.sizeScale * 100).rounded()))%")
+                                .monospacedDigit()
+                                .frame(width: 44, alignment: .trailing)
+                        }
+                    }
+                    LabeledContent("Width") {
+                        slider(model.binding(\.width), range: 320...1800, suffix: "pt")
+                    }
+                    LabeledContent("Height") {
+                        slider(model.binding(\.height), range: 160...1400, suffix: "pt")
+                    }
+                    Text("Drag the side edges for width and the bottom edge for height. The preset jumps between 90% and 140% of the standard panel. Dragging is free beyond that, and the size is saved.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Section("Scroll") {
+                    Picker("Mode", selection: scrollModeBinding) {
+                        Text("Voice").tag(ScrollMode.voice)
+                        Text("Continuous").tag(ScrollMode.continuous)
+                        Text("Manual").tag(ScrollMode.manual)
+                    }
+                    .pickerStyle(.segmented)
+                    LabeledContent("Speed") {
+                        slider(
+                            Binding(
                                 get: { model.settings.speed },
                                 set: { model.settings.speed = SpeedSteps.nearest($0) }
                             ),
-                            in: 8...128
+                            range: 8...128,
+                            suffix: "pt/s"
                         )
-                        Text("\(Int(model.settings.speed.rounded())) pt/s")
-                            .monospacedDigit()
-                            .frame(width: 72, alignment: .trailing)
                     }
+                    Toggle("Adaptive tempo", isOn: model.binding(\.adaptiveTempo))
+                    Toggle("Loop at the end", isOn: model.binding(\.loopScript))
+                    Toggle("Invert trackpad", isOn: model.binding(\.invertTrackpad))
                 }
-                Toggle("Countdown", isOn: model.binding(\.countdownEnabled))
-                Toggle("Invert trackpad", isOn: model.binding(\.invertTrackpad))
             }
         }
-        .formStyle(.grouped)
-        .padding(12)
     }
 
     private var voice: some View {
-        Form {
+        settingsForm {
             Section("Microphone") {
-                Toggle("Scroll while you speak", isOn: model.binding(\.voiceEnabled))
                 Picker("Input", selection: model.binding(\.microphoneID)) {
                     Text("System Default").tag("")
                     ForEach(devices) { device in
                         Text(device.name).tag(device.id)
                     }
                 }
-                .onAppear(perform: refreshDevices)
                 LabeledContent("Sensitivity") {
                     Slider(value: model.binding(\.sensitivity), in: 0...1)
                 }
                 Toggle("Boost quiet microphones", isOn: model.binding(\.gainBoost))
+                Toggle("Noise suppression", isOn: model.binding(\.noiseSuppression))
                 HStack(spacing: 12) {
-                    VoiceMeter(active: previewing, color: model.settings.beamColor.color)
+                    LevelMeter(active: previewing || model.session.isPresenting, color: model.settings.glowColor.color)
                         .frame(height: 18)
-                    Button(previewing ? "Stop Preview" : "Preview") {
+                    Button(previewing ? "Stop" : "Listen") {
                         togglePreview()
                     }
                 }
-                Text("Eyeline uses the loudness of your voice, not a transcript. It scrolls while you are speaking and pauses when you go quiet. Headphones help in a noisy room.")
+                Text("Eyeline scrolls while you are speaking and waits when you stop. It uses loudness on this Mac. It does not transcribe, and it does not keep the audio.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-            }
-            Section("Beam") {
-                LabeledContent("Color") {
-                    HStack(spacing: 8) {
-                        colorSwatches(selection: model.binding(\.beamColor))
-                        ColorPicker("", selection: beamColorBinding, supportsOpacity: false)
-                            .labelsHidden()
-                    }
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .padding(12)
-        .onDisappear {
-            if previewing, !model.session.isPresenting {
-                VoiceMonitor.shared.stop()
-                previewing = false
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)) { _ in
@@ -173,57 +295,221 @@ struct SettingsView: View {
         }
     }
 
+    private var appearance: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            PromptLivePreview()
+            settingsForm {
+                Section("Presets") {
+                    HStack(spacing: 8) {
+                        ForEach(EyelinePreset.allCases, id: \.rawValue) { preset in
+                            Button(preset.title) {
+                                model.settings.apply(preset)
+                            }
+                            .help(preset.detail)
+                        }
+                    }
+                    HStack {
+                        TextField("Preset name", text: $presetName)
+                        Button("Save") { savePreset() }
+                            .disabled(presetName.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    if !model.settings.customPresets.isEmpty {
+                        ForEach(model.settings.customPresets) { preset in
+                            HStack {
+                                Button(preset.name) {
+                                    model.settings.promptStyle = preset.style
+                                }
+                                Spacer()
+                                Button(role: .destructive) {
+                                    model.settings.customPresets.removeAll { $0.id == preset.id }
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                }
+                Section("Type") {
+                    Picker("Font", selection: model.binding(\.font)) {
+                        Text("SF Pro").tag(PromptFont.system)
+                        Text("Rounded").tag(PromptFont.rounded)
+                        Text("Serif").tag(PromptFont.serif)
+                        Text("Mono").tag(PromptFont.mono)
+                    }
+                    .pickerStyle(.segmented)
+                    Picker("Weight", selection: model.binding(\.weight)) {
+                        Text("Regular").tag(PromptWeight.regular)
+                        Text("Medium").tag(PromptWeight.medium)
+                        Text("Semibold").tag(PromptWeight.semibold)
+                        Text("Bold").tag(PromptWeight.bold)
+                    }
+                    LabeledContent("Size") {
+                        slider(model.binding(\.textSize), range: 16...96, suffix: "pt")
+                    }
+                    Toggle("Auto-fit text to window", isOn: model.binding(\.autoFitText))
+                    LabeledContent("Line spacing") {
+                        Slider(value: model.binding(\.lineSpacing), in: 0...0.8)
+                    }
+                    LabeledContent("Letter spacing") {
+                        Slider(value: model.binding(\.letterSpacing), in: -0.5...4)
+                    }
+                    Picker("Alignment", selection: model.binding(\.alignment)) {
+                        Text("Center").tag(ScriptAlignment.center)
+                        Text("Left").tag(ScriptAlignment.leading)
+                    }
+                    .pickerStyle(.segmented)
+                    LabeledContent("Margins") {
+                        slider(model.binding(\.margin), range: 16...80, suffix: "pt")
+                    }
+                    LabeledContent("Color") {
+                        HStack(spacing: 8) {
+                            SwatchRow(colors: PromptColor.textSwatches, selection: model.binding(\.textColor))
+                            ColorPicker("", selection: textColorBinding, supportsOpacity: false)
+                                .labelsHidden()
+                        }
+                    }
+                }
+                Section("Reading") {
+                    Picker("Highlight", selection: model.binding(\.highlight)) {
+                        Text("Off").tag(ReadHighlight.none)
+                        Text("Line").tag(ReadHighlight.line)
+                        Text("Word").tag(ReadHighlight.word)
+                    }
+                    .pickerStyle(.segmented)
+                    LabeledContent("Already read") {
+                        Slider(value: model.binding(\.readDim), in: 0...1)
+                    }
+                    LabeledContent("Edge fade") {
+                        Slider(value: model.binding(\.fade), in: 0...1)
+                    }
+                    Toggle("Eyeline guide", isOn: model.binding(\.showGuide))
+                    LabeledContent("Visible lines") {
+                        HStack {
+                            Slider(value: visibleLinesBinding, in: 0...16, step: 1)
+                            Text(model.settings.visibleLines == 0 ? "Auto" : "\(model.settings.visibleLines)")
+                                .monospacedDigit()
+                                .frame(width: 36, alignment: .trailing)
+                        }
+                    }
+                    Toggle("Mirror horizontally", isOn: model.binding(\.mirrorText))
+                    Toggle("Flip vertically", isOn: model.binding(\.flipText))
+                }
+                Section("Speaking light") {
+                    LabeledContent("Color") {
+                        HStack(spacing: 8) {
+                            SwatchRow(colors: PromptColor.glowSwatches, selection: model.binding(\.glowColor))
+                            ColorPicker("", selection: glowColorBinding, supportsOpacity: false)
+                                .labelsHidden()
+                        }
+                    }
+                    LabeledContent("Intensity") {
+                        Slider(value: model.binding(\.glowIntensity), in: 0...1)
+                    }
+                    Text("The light rises from the bottom of the panel, behind the words, and is clipped to the panel. Nothing is drawn outside it.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     private var shortcuts: some View {
-        Form {
+        settingsForm {
             Section {
                 ForEach(GlobalShortcuts.shared.specs) { spec in
                     LabeledContent {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 6) {
                             ForEach(spec.keys, id: \.self) { key in
                                 KeyCap(text: key)
                             }
+                            Button(recordingID == spec.id ? "Press…" : "Change") {
+                                beginRecording(spec.id)
+                            }
+                            .disabled(recordingID != nil && recordingID != spec.id)
                         }
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(spec.name)
-                            Text(spec.detail)
+                            Text(spec.installed ? spec.detail : "This shortcut is already used by another app.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     }
                 }
             } footer: {
-                Text("These shortcuts work while other apps are in front. They use Control and Option so they stay out of the way of typing.")
-                if GlobalShortcuts.shared.specs.contains(where: { $0.installed == false }) {
-                    Text("One of these is already taken by another app, so it was not registered.")
-                        .foregroundStyle(.secondary)
+                Text("Global shortcuts work while other apps are in front. Use at least one modifier. Escape cancels recording. Arrow keys also scroll while the prompter is focused, and Option-arrow changes the pace.")
+            }
+            Section {
+                Button("Restore Defaults") {
+                    model.settings.shortcuts = .default
                 }
             }
         }
-        .formStyle(.grouped)
-        .padding(12)
     }
 
-    private var privacy: some View {
-        Form {
+    private var about: some View {
+        settingsForm {
             Section {
-                Label("Scripts stay on this Mac", systemImage: "internaldrive")
-                Label("The microphone is only listened to while prompting or previewing", systemImage: "mic")
-                Label("No account, no network, no analytics", systemImage: "network.slash")
-            }
-            Section("Screen sharing") {
-                Text("The prompter and the editor are marked invisible to screen capture. A shared screen, a screenshot, or a screen recording should not include them.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                Button("Microphone Privacy Settings…") {
-                    model.openMicrophonePrivacy()
+                LabeledContent("Version") {
+                    Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0")
+                        .monospacedDigit()
                 }
+                LabeledContent("Scripts") {
+                    Text("On this Mac")
+                }
+                Button("Check for Updates") {
+                    Task { updateNote = await UpdateChecker.look() }
+                }
+                if !updateNote.isEmpty {
+                    Text(updateNote)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text("Eyeline keeps scripts, settings, and microphone audio on this Mac. Checking for updates is the only network request, and it runs only when you ask.")
             }
         }
+    }
+
+    private func settingsForm<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        Form {
+            content()
+        }
         .formStyle(.grouped)
-        .padding(12)
+    }
+
+    private func slider(_ value: Binding<Double>, range: ClosedRange<Double>, suffix: String) -> some View {
+        HStack {
+            Slider(value: value, in: range)
+            Text("\(Int(value.wrappedValue.rounded())) \(suffix)")
+                .monospacedDigit()
+                .frame(width: suffix == "pt/s" ? 64 : 52, alignment: .trailing)
+        }
+    }
+
+    private var countdownBinding: Binding<Double> {
+        Binding(
+            get: { Double(model.settings.countdownSeconds) },
+            set: { model.settings.countdownSeconds = Int($0.rounded()) }
+        )
+    }
+
+    private var visibleLinesBinding: Binding<Double> {
+        Binding(
+            get: { Double(model.settings.visibleLines) },
+            set: { model.settings.visibleLines = Int($0.rounded()) }
+        )
+    }
+
+    private var scrollModeBinding: Binding<ScrollMode> {
+        Binding(
+            get: { model.settings.scrollMode },
+            set: { mode in
+                model.settings.scrollMode = mode
+                model.settings.voiceEnabled = mode == .voice
+            }
+        )
     }
 
     private var textColorBinding: Binding<Color> {
@@ -233,30 +519,62 @@ struct SettingsView: View {
         )
     }
 
-    private var beamColorBinding: Binding<Color> {
+    private var glowColorBinding: Binding<Color> {
         Binding(
-            get: { model.settings.beamColor.color },
-            set: { model.settings.beamColor = PromptColor($0) }
+            get: { model.settings.glowColor.color },
+            set: {
+                model.settings.glowColor = PromptColor($0)
+                model.settings.beamColor = PromptColor($0)
+            }
         )
     }
 
-    private func colorSwatches(selection: Binding<PromptColor>) -> some View {
-        let swatches: [PromptColor] = [.paper, .mist, .amber, .lens]
-        return HStack(spacing: 6) {
-            ForEach(Array(swatches.enumerated()), id: \.offset) { _, swatch in
-                Button {
-                    selection.wrappedValue = swatch
-                } label: {
-                    Circle()
-                        .fill(swatch.color)
-                        .frame(width: 16, height: 16)
-                        .overlay {
-                            Circle().strokeBorder(.white.opacity(0.7), lineWidth: selection.wrappedValue == swatch ? 1.5 : 0)
-                        }
-                }
-                .buttonStyle(.plain)
-            }
+    private func savePreset() {
+        let name = presetName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        model.settings.customPresets.append(
+            NamedStyle(id: UUID(), name: name, style: model.settings.promptStyle)
+        )
+        presetName = ""
+    }
+
+    private func syncPreview(_ page: SettingsPage) {
+        guard !TourDriver.shared.active, !ProcessInfo.processInfo.arguments.contains("--tour") else { return }
+        if page.previewsPanel {
+            model.session.beginSettingsPreview()
+        } else {
+            model.session.endSettingsPreview()
         }
+    }
+
+    private func beginRecording(_ id: UInt32) {
+        catcher?.stop()
+        recordingID = id
+        let next = ChordCatcher(
+            onChord: { chord in
+                assign(chord, id: id)
+            },
+            onCancel: {
+                recordingID = nil
+                catcher?.stop()
+            }
+        )
+        catcher = next
+        next.start()
+    }
+
+    private func assign(_ chord: KeyChord, id: UInt32) {
+        switch id {
+        case 1: model.settings.shortcuts.startPause = chord
+        case 2: model.settings.shortcuts.faster = chord
+        case 3: model.settings.shortcuts.slower = chord
+        case 4: model.settings.shortcuts.nextCue = chord
+        case 5: model.settings.shortcuts.previousCue = chord
+        case 6: model.settings.shortcuts.showHide = chord
+        default: break
+        }
+        recordingID = nil
+        catcher?.stop()
     }
 
     private func refreshDevices() {
@@ -289,6 +607,124 @@ struct SettingsView: View {
     }
 }
 
+struct SwatchRow: View {
+    var colors: [PromptColor]
+    @Binding var selection: PromptColor
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(Array(colors.enumerated()), id: \.offset) { _, swatch in
+                Button {
+                    selection = swatch
+                } label: {
+                    Circle()
+                        .fill(swatch.color)
+                        .frame(width: 18, height: 18)
+                        .overlay {
+                            Circle().strokeBorder(
+                                selection == swatch ? Color.primary : Color.primary.opacity(0.18),
+                                lineWidth: selection == swatch ? 2 : 1
+                            )
+                        }
+                        .padding(3)
+                        .background {
+                            if selection == swatch {
+                                Circle().strokeBorder(Color.accentColor, lineWidth: 1.5)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .help("Choose this color")
+            }
+        }
+    }
+}
+
+struct LevelMeter: View {
+    var active: Bool
+    var color: Color
+    @State private var level = 0.0
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.08))
+                Capsule()
+                    .fill(color)
+                    .frame(width: max(8, geo.size.width * level))
+            }
+        }
+        .frame(height: 8)
+        .onReceive(Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()) { _ in
+            guard active else {
+                level = 0
+                return
+            }
+            let raw = normalizedVoiceLevel(
+                rms: VoiceMonitor.shared.currentRMS(),
+                gainBoost: AppModel.shared.settings.gainBoost
+            )
+            level += (raw - level) * 0.45
+        }
+        .accessibilityLabel("Microphone level")
+    }
+}
+
+struct PromptLivePreview: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let settings = model.settings
+        let parsed = ScriptMarkup.parse(model.scripts.selected?.body ?? SampleScript.body)
+        let layout = TextLayout.layout(
+            lines: parsed.lines,
+            settings: settings,
+            panelWidth: 520,
+            panelHeight: 168,
+            preferredInset: 28
+        )
+        ZStack(alignment: .top) {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color.black)
+            InteriorGlow(level: 0.62, color: settings.glowColor.color, intensity: settings.glowIntensity)
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            ScriptCanvas(token: previewToken(layout), layout: layout, settings: settings)
+                .frame(width: 520, height: layout.lineHeight * 4, alignment: .top)
+                .offset(y: 8)
+                .mask(
+                    LinearGradient(
+                        colors: [.clear, .black, .black, .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            if settings.showGuide {
+                Capsule()
+                    .fill(.white.opacity(0.35))
+                    .frame(width: 180, height: 1.5)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 36)
+            }
+        }
+        .frame(height: 168)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(.white.opacity(0.14), lineWidth: 1)
+        }
+        .accessibilityLabel("Prompter preview")
+    }
+
+    private func previewToken(_ layout: PromptLayout) -> Int {
+        var hasher = Hasher()
+        hasher.combine(layout.fontSize)
+        hasher.combine(layout.blocks.map(\.text).joined(separator: "\n"))
+        hasher.combine(model.settings.mirrorText)
+        hasher.combine(model.settings.textColor.red)
+        return hasher.finalize()
+    }
+}
+
 private struct KeyCap: View {
     var text: String
 
@@ -305,25 +741,35 @@ private struct KeyCap: View {
     }
 }
 
-private struct VoiceMeter: View {
-    var active: Bool
-    var color: Color
-    @State private var level = 0.0
+final class ChordCatcher: @unchecked Sendable {
+    var onChord: (KeyChord) -> Void
+    var onCancel: () -> Void
+    private var monitor: Any?
 
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active)) { timeline in
-            Capsule()
-                .fill(color.opacity(0.85))
-                .frame(width: 10 + level * 180, height: 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .onChange(of: timeline.date) { _, _ in
-                    guard active else { return }
-                    let raw = normalizedVoiceLevel(
-                        rms: VoiceMonitor.shared.currentRMS(),
-                        gainBoost: AppModel.shared.settings.gainBoost
-                    )
-                    level += (raw - level) * 0.4
-                }
+    init(onChord: @escaping (KeyChord) -> Void, onCancel: @escaping () -> Void) {
+        self.onChord = onChord
+        self.onCancel = onCancel
+    }
+
+    func start() {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            if event.keyCode == 53 {
+                DispatchQueue.main.async { self.onCancel() }
+                return nil
+            }
+            if let chord = KeyLabels.chord(from: event) {
+                DispatchQueue.main.async { self.onChord(chord) }
+                return nil
+            }
+            return nil
         }
+    }
+
+    func stop() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        monitor = nil
     }
 }

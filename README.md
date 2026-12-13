@@ -16,9 +16,11 @@ Eyeline is distributed as a direct download, not through the Mac App Store. This
 - **Scrolling.** Smooth auto-scroll at a stepped speed, driven by the display refresh. Hover the panel to pause immediately, move away to continue, or click pause to hold. Trackpad scrolling moves the script by hand and rubber-bands at the ends.
 - **Voice.** While you speak, the script advances. When you go quiet, it waits. Sensitivity and a quiet-mic boost are in Settings. A beam at the bottom of the panel reacts to the level. This version uses loudness, not speech recognition.
 - **Countdown.** 3, 2, 1, then the script. Control-Option-Space skips it.
-- **Appearance.** Width and height (drag the edges, or use the sliders), text size, color, alignment, and default speed. Settings persist.
-- **Floating window.** A glass panel you can move and resize. Mirror the text for a glass teleprompter.
-- **Shortcuts.** Global, and listed in Settings.
+- **Appearance.** Width and height (drag the edges, or use the sliders), a 90–140% size preset, text size, font, spacing, color, alignment, margins, and saved style presets. Text wraps to the panel and auto-fits when the window is narrow. Settings persist.
+- **Floating window.** Drag it from the background to any screen. Resize from the edges. It remembers its place. Switch with the notch control, the toolbar, or the menu bar.
+- **Speaking light.** A voice-reactive glow inside the panel, clipped to its shape, in a color you pick. It is part of the same capture-excluded window.
+- **Library.** Search, pin, folders, tags, sort, duplicate, rename, and delete with undo. Each script keeps session history and earlier drafts.
+- **Shortcuts.** Global, and editable in Settings.
 - **Menu bar and Dock.** A status item starts the prompter, opens the editor, and quits. The editor is a normal Dock app, which matches a teleprompter you open on purpose rather than a faceless agent.
 
 ### Shortcuts
@@ -106,7 +108,7 @@ Use a keychain profile (`notarytool store-credentials`) instead of putting the p
 
 ## Updates later
 
-Sparkle is the usual path for a direct-download Mac app. It is not linked in this version, so the app has no update check and no network client.
+Sparkle is the usual path for a direct-download Mac app. It is not linked in this version. About can ask GitHub whether a newer release exists; that request runs only when you click Check for Updates.
 
 When you add it:
 
@@ -123,10 +125,10 @@ Scripts, settings, and microphone samples never leave the machine. Voice detecti
 
 - An iPhone remote
 - Screen recording
-- Speech-rate tracking (scroll speed follows a loudness gate, not how fast you talk)
-- Word and DOCX import (plain text, Markdown, RTF, and PDF are supported)
-- A custom shortcut recorder (the shortcuts above are fixed)
-- Sparkle updates
+- Speech recognition (scroll speed follows a loudness gate, with an optional adaptive tempo, not a transcript)
+- Sparkle’s automatic updater (About can check GitHub for a newer release when you ask)
+
+Import and export cover plain text, Markdown, RTF, Word (.docx), and PDF.
 
 ## Project layout
 

@@ -18,6 +18,15 @@ final class AppModel {
         didSet {
             persistSettings()
             PrompterController.instance?.settingsChanged()
+            if settings.shortcuts != oldValue.shortcuts {
+                GlobalShortcuts.shared.sync(settings.shortcuts)
+            }
+            if settings.hideFromCapture != oldValue.hideFromCapture {
+                CaptureVisibility.applyToAllWindows()
+            }
+            if settings.launchAtLogin != oldValue.launchAtLogin {
+                LoginItem.setEnabled(settings.launchAtLogin)
+            }
         }
     }
 

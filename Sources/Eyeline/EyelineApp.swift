@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 @main
 struct EyelineApp: App {
@@ -42,10 +41,13 @@ struct EyelineCommands: Commands {
                 .keyboardShortcut("d", modifiers: [.command, .shift])
             Button("Delete Script") {
                 if let id = AppModel.shared.scripts.selectedID {
-                    AppModel.shared.scripts.confirmDelete(id)
+                    AppModel.shared.scripts.delete(id)
                 }
             }
             .keyboardShortcut(.delete, modifiers: .command)
+            Button("Undo Delete") {
+                AppModel.shared.scripts.undoDelete()
+            }
             Divider()
             Button("Import…") { importScript() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
@@ -74,15 +76,7 @@ struct EyelineCommands: Commands {
 
     private func importScript() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [
-            .plainText,
-            .utf8PlainText,
-            .rtf,
-            .pdf,
-            UTType(filenameExtension: "md") ?? .plainText,
-            UTType(filenameExtension: "markdown") ?? .plainText,
-            UTType(filenameExtension: "txt") ?? .plainText,
-        ]
+        panel.allowedContentTypes = DocumentKind.importTypes
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
