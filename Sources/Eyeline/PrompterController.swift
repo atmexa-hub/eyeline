@@ -741,8 +741,8 @@ final class FirstMouseButton: NSButton {
     }
 
     private func send() {
-        guard let action else { return }
-        NSApp.sendAction(action, to: target, from: self)
+        guard let action, let target = target as? NSObject else { return }
+        _ = target.perform(action, with: self)
     }
 }
 
@@ -824,6 +824,7 @@ final class HoverStrip: NSVisualEffectView {
     }
 
     @objc private func stopPrompter() {
+        try? "stopped".write(toFile: "/tmp/eyeline-stopped", atomically: true, encoding: .utf8)
         MainActor.assumeIsolated { AppModel.shared.session.stop() }
     }
 

@@ -104,11 +104,20 @@ final class PrompterUITests: XCTestCase {
         let stop = app.buttons["eyeline.stop"].firstMatch
         XCTAssertTrue(stop.waitForExistence(timeout: 4), "the hover bar Stop button did not appear")
         save("hover-bar")
-        stop.click()
+        let frame = stop.frame
+        if frame.width > 1, frame.height > 1 {
+            stop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        } else {
+            stop.click()
+        }
         let markerGone = marker(app)
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: markerGone)
-        wait(for: [closed], timeout: 4)
-        XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 4), "the dashboard did not remain")
+        let result = XCTWaiter.wait(for: [closed], timeout: 4)
+        let stopped = (try? String(contentsOfFile: "/tmp/eyeline-stopped", encoding: .utf8)) ?? "not stopped"
+        if result != .completed {
+            XCTFail("stop did not close the prompter (frame \(frame), \(stopped))")
+        }
+        XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 4), "the dashboard did not remain (\(stopped))")
         save("after-stop")
     }
 }
