@@ -110,6 +110,111 @@ enum CoreChecks {
         let welcome = ScriptMarkup.parse(SampleScript.body)
         expect(welcome.cues.map(\.title) == ["Open", "Pace", "Jump to another cue when the room turns.", "Close"], "welcome \(welcome.cues.map(\.title))")
 
+        for failure in PanelClipHarness.failures() {
+            failures.append(failure)
+        }
+        expect(settings.textSize == 16, "sanitize still holds before extra checks")
+
+        var scaled = PrompterSettings()
+        scaled.applySizePreset(0.5)
+        expect(scaled.sizeScale == 0.9 && abs(scaled.width - 680 * 0.9) < 0.01, "size preset floor \(scaled.sizeScale)")
+        scaled.applySizePreset(2)
+        expect(scaled.sizeScale == 1.4 && abs(scaled.width - 680 * 1.4) < 0.01, "size preset ceiling")
+        scaled.apply(.rig)
+        expect(scaled.mirrorText && scaled.textSize == 40, "rig preset")
+        scaled.apply(.investorPitch)
+        expect(scaled.textSize == 44 && scaled.mirrorText == false, "pitch preset")
+
+        var floor = NoiseFloor()
+        var quiet = 0.0
+        for _ in 0..<40 {
+            quiet = floor.process(level: 0.08, enabled: true)
+        }
+        expect(quiet < 0.03, "noise floor settled \(quiet)")
+        let burst = floor.process(level: 0.55, enabled: true)
+        expect(burst > 0.2, "speech still passes \(burst)")
+        expect(floor.process(level: 0.4, enabled: false) == 0.4, "suppression off")
+
+        expect(adaptiveSpeed(base: 40, level: 0, enabled: false) == 40, "adaptive off")
+        let slow = adaptiveSpeed(base: 40, level: 0, enabled: true)
+        let fast = adaptiveSpeed(base: 40, level: 1, enabled: true)
+        expect(slow < 40 && fast > 40 && fast <= 40 * 1.28 + 0.01, "adaptive range \(slow) \(fast)")
+        expect(sessionProgress(offset: 25, maxOffset: 100) == 0.25, "progress")
+        expect(sessionProgress(offset: 0, maxOffset: 0) == 0, "empty progress")
+
+        let words = ReadingEstimate.wordCount("# Open\nHello there\n---\n")
+        expect(words == 3, "word count \(words)")
+        let seconds = ReadingEstimate.seconds(text: SampleScript.body, settings: .default, columnWidth: 600)
+        expect(seconds > 5 && seconds < 180, "read time \(seconds)")
+
+        expect(VersionCompare.isNewer("v0.2.0", than: "0.1.2"), "update is newer")
+        expect(VersionCompare.isNewer("0.2.0", than: "v0.2.0") == false, "same version")
+        expect(VersionCompare.isNewer("0.1.9", than: "0.2.0") == false, "older version")
+
+        let legacy = """
+        {"width":500,"voiceEnabled":false,"alignment":"leading","textSize":28}
+        """
+        let legacySettings = try? JSONDecoder().decode(PrompterSettings.self, from: Data(legacy.utf8))
+        expect(legacySettings?.width == 500, "legacy width")
+        expect(legacySettings?.scrollMode == .continuous, "legacy scroll mode \(String(describing: legacySettings?.scrollMode))")
+        expect(legacySettings?.alignment == .leading, "legacy alignment")
+        expect(legacySettings?.autoFitText == true, "legacy auto-fit defaults on")
+        expect(legacySettings?.finishedOnboarding == true, "legacy skips onboarding")
+        expect(legacySettings?.hideFromCapture == true, "legacy stays hidden from capture")
+        expect(legacySettings?.glowColor == .ember, "legacy glow")
+
+        let scriptID = UUID()
+        let libraryJSON = """
+        {"version":1,"scripts":[{"id":"\(scriptID.uuidString)","title":"Hi","body":"Hello","createdAt":0,"updatedAt":1}],"selectedID":"\(scriptID.uuidString)"}
+        """
+        let library = try? JSONDecoder().decode(ScriptLibrary.self, from: Data(libraryJSON.utf8))
+        expect(library?.scripts.count == 1, "legacy library")
+        expect(library?.scripts.first?.pinned == false, "legacy pin")
+        expect(library?.scripts.first?.versions.isEmpty == true, "legacy versions")
+        expect(library?.sessions.isEmpty == true, "legacy sessions")
+        expect(library?.selectedID == scriptID, "legacy selection")
+
+        let roundLibrary = ScriptLibrary(
+            version: 2,
+            scripts: [
+                ScriptRecord(
+                    id: scriptID,
+                    title: "Hi",
+                    body: "Hello",
+                    createdAt: Date(timeIntervalSinceReferenceDate: 10),
+                    updatedAt: Date(timeIntervalSinceReferenceDate: 12),
+                    pinned: true,
+                    tags: ["talk"],
+                    folder: "Pitches",
+                    versions: [
+                        ScriptVersion(
+                            id: UUID(),
+                            savedAt: Date(timeIntervalSinceReferenceDate: 11),
+                            title: "Hi",
+                            body: "Hello"
+                        )
+                    ]
+                )
+            ],
+            selectedID: scriptID,
+            sessions: [
+                PromptSessionLog(
+                    id: UUID(),
+                    scriptID: scriptID,
+                    scriptTitle: "Hi",
+                    cueTitle: "Hello",
+                    startedAt: Date(timeIntervalSinceReferenceDate: 20),
+                    duration: 42,
+                    progress: 0.5,
+                    averagePace: 40,
+                    wordsPerMinute: 150
+                )
+            ]
+        )
+        let libraryData = try? JSONEncoder().encode(roundLibrary)
+        let libraryBack = libraryData.flatMap { try? JSONDecoder().decode(ScriptLibrary.self, from: $0) }
+        expect(libraryBack == roundLibrary, "library round trip")
+
         return failures
     }
 }
