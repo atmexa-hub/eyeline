@@ -25,19 +25,19 @@ enum ShortcutCodec {
 
     nonisolated static func name(for keyCode: UInt32) -> String {
         switch Int(keyCode) {
-        case kVK_Space: "Space"
-        case kVK_Return: "Return"
-        case kVK_UpArrow: "↑"
-        case kVK_DownArrow: "↓"
-        case kVK_LeftArrow: "←"
-        case kVK_RightArrow: "→"
-        case kVK_Escape: "Esc"
-        case kVK_Tab: "Tab"
-        case kVK_ANSI_A: "A"
-        case kVK_ANSI_S: "S"
-        case kVK_ANSI_D: "D"
-        case kVK_ANSI_P: "P"
-        case kVK_ANSI_F: "F"
+        case kVK_Space: return "Space"
+        case kVK_Return: return "Return"
+        case kVK_UpArrow: return "↑"
+        case kVK_DownArrow: return "↓"
+        case kVK_LeftArrow: return "←"
+        case kVK_RightArrow: return "→"
+        case kVK_Escape: return "Esc"
+        case kVK_Tab: return "Tab"
+        case kVK_ANSI_A: return "A"
+        case kVK_ANSI_S: return "S"
+        case kVK_ANSI_D: return "D"
+        case kVK_ANSI_P: return "P"
+        case kVK_ANSI_F: return "F"
         default:
             if let scalar = UnicodeScalar(keyCode), keyCode >= 65, keyCode <= 90 {
                 return String(Character(scalar))

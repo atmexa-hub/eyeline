@@ -614,14 +614,16 @@ enum WindowMemory {
     }
 
     private nonisolated static func save(_ note: Notification) {
+        // The observer is queued on the main thread. The notification itself is not Sendable.
+        nonisolated(unsafe) let posted = note
         MainActor.assumeIsolated {
-            guard let window = note.object as? NSWindow,
+            guard let window = posted.object as? NSWindow,
                   window.identifier?.rawValue == "eyeline.editor",
                   !ProcessInfo.processInfo.arguments.contains("--tour") else { return }
             let frame = window.frame
             UserDefaults.standard.set(
                 ["x": frame.origin.x, "y": frame.origin.y, "w": frame.size.width, "h": frame.size.height],
-                forKey: WindowMemory.key
+                forKey: key
             )
         }
     }
