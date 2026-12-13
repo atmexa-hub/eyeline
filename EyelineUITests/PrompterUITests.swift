@@ -5,18 +5,36 @@ final class PrompterUITests: XCTestCase {
     private func launch(width: Int, height: Int) throws -> XCUIApplication {
         let path = try String(contentsOf: URL(fileURLWithPath: "/tmp/eyeline-app-path"), encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let app = XCUIApplication(url: URL(fileURLWithPath: path))
-        app.launchArguments = ["--uitest", "--uitest-width", "\(width)", "--uitest-height", "\(height)"]
-        app.launchEnvironment["EYELINE_CAPTURE_VISIBLE"] = "1"
-        app.launchEnvironment["EYELINE_UITEST"] = "1"
-        app.launchEnvironment["EYELINE_UITEST_WIDTH"] = "\(width)"
-        app.launchEnvironment["EYELINE_UITEST_HEIGHT"] = "\(height)"
-        app.launch()
-        app.activate()
+        let existing = XCUIApplication(bundleIdentifier: "com.eyeline.app")
+        if existing.state != .notRunning {
+            existing.terminate()
+            let deadline = Date().addingTimeInterval(6)
+            while existing.state != .notRunning, Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            }
+        }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        config.arguments = ["--uitest", "--uitest-width", "\(width)", "--uitest-height", "\(height)"]
+        config.environment = [
+            "EYELINE_CAPTURE_VISIBLE": "1",
+            "EYELINE_UITEST": "1",
+            "EYELINE_UITEST_WIDTH": "\(width)",
+            "EYELINE_UITEST_HEIGHT": "\(height)",
+        ]
+        let opened = expectation(description: "Eyeline opened")
+        var openError: Error?
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: config) { _, error in
+            openError = error
+            opened.fulfill()
+        }
+        wait(for: [opened], timeout: 15)
+        let app = XCUIApplication(bundleIdentifier: "com.eyeline.app")
         let start = app.buttons["Start"]
-        if !start.waitForExistence(timeout: 12) {
+        if openError != nil || !start.waitForExistence(timeout: 12) {
             save("missing-start")
-            XCTFail("the dashboard Start button did not appear\n\(app.debugDescription)")
+            let note = (try? String(contentsOfFile: "/tmp/eyeline-windows.txt", encoding: .utf8)) ?? ""
+            XCTFail("the dashboard Start button did not appear (\(openError?.localizedDescription ?? "opened"))\n\(note)\n\(app.debugDescription)")
         }
         return app
     }

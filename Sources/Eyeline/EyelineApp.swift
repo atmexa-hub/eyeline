@@ -97,6 +97,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if ProcessInfo.processInfo.arguments.contains("--tour") {
             TourDriver.shared.run()
         }
+        let env = ProcessInfo.processInfo.environment
+        let uitest = ProcessInfo.processInfo.arguments.contains("--uitest") || env["EYELINE_UITEST"] == "1"
+        guard uitest else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+            for window in NSApp.windows {
+                window.sharingType = .readOnly
+                window.orderFrontRegardless()
+            }
+            let hasEditor = NSApp.windows.contains {
+                $0.title == "Eyeline" || $0.identifier?.rawValue == "eyeline.editor"
+            }
+            if !hasEditor {
+                let host = NSHostingView(rootView: EditorView().environment(AppModel.shared))
+                let window = NSWindow(
+                    contentRect: NSRect(x: 80, y: 80, width: 1100, height: 720),
+                    styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                    backing: .buffered,
+                    defer: false
+                )
+                window.title = "Eyeline"
+                window.identifier = NSUserInterfaceItemIdentifier("eyeline.editor")
+                window.contentView = host
+                window.sharingType = .readOnly
+                window.makeKeyAndOrderFront(nil)
+            }
+            Self.noteWindows()
+        }
+    }
+
+    private static func noteWindows() {
+        let args = ProcessInfo.processInfo.arguments.joined(separator: " ")
+        let env = ProcessInfo.processInfo.environment
+        var lines = [
+            "args \(args)",
+            "uitest \(env["EYELINE_UITEST"] ?? "-")",
+            "capture \(env["EYELINE_CAPTURE_VISIBLE"] ?? "-")",
+        ]
+        for window in NSApp.windows {
+            lines.append("window title=\(window.title) id=\(window.identifier?.rawValue ?? "-") sharing=\(window.sharingType.rawValue) visible=\(window.isVisible)")
+        }
+        try? lines.joined(separator: "\n").write(toFile: "/tmp/eyeline-windows.txt", atomically: true, encoding: .utf8)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
