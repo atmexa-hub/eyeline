@@ -39,15 +39,13 @@ final class PrompterUITests: XCTestCase {
         return app
     }
 
-    private func postClick(_ point: CGPoint, pid: pid_t) {
+    private func postClick(_ point: CGPoint) {
         CGWarpMouseCursorPosition(point)
         let source = CGEventSource(stateID: .combinedSessionState)
         guard let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
               let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else { return }
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
-        down.postToPid(pid)
-        up.postToPid(pid)
     }
 
     private func shotsDirectory() -> URL {
@@ -119,12 +117,12 @@ final class PrompterUITests: XCTestCase {
         stop.hover()
         let mouse = NSEvent.mouseLocation
         let screenHeight = NSScreen.screens.map(\.frame.maxY).max() ?? frame.maxY
-        postClick(CGPoint(x: mouse.x, y: screenHeight - mouse.y), pid: app.processIdentifier)
+        postClick(CGPoint(x: mouse.x, y: screenHeight - mouse.y))
         if marker(app).exists {
-            postClick(CGPoint(x: frame.midX, y: frame.midY), pid: app.processIdentifier)
+            postClick(CGPoint(x: frame.midX, y: frame.midY))
         }
         if marker(app).exists {
-            postClick(mouse, pid: app.processIdentifier)
+            postClick(mouse)
         }
         let markerGone = marker(app)
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: markerGone)
