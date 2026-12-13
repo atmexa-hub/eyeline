@@ -78,9 +78,10 @@ final class PrompterUITests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
         save(name)
-        XCTAssertEqual(line.label, "OPENING", "after the countdown the marker showed “\(line.label)”")
+        let note = (try? String(contentsOfFile: "/tmp/eyeline-marker.txt", encoding: .utf8)) ?? ""
+        XCTAssertEqual(line.label, "OPENING", "after the countdown the marker showed “\(line.label)” \(note)")
         RunLoop.current.run(until: Date().addingTimeInterval(1))
-        XCTAssertEqual(line.label, "OPENING", "the script left the first line")
+        XCTAssertEqual(line.label, "OPENING", "the script left the first line \(note)")
     }
 
     func testFirstLineAtSmallMediumAndLarge() throws {

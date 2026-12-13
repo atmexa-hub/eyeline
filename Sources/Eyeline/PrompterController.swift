@@ -385,6 +385,8 @@ final class PrompterController: NSObject, NSWindowDelegate {
         created.isMovable = false
         created.ignoresMouseEvents = false
         created.acceptsMouseMovedEvents = true
+        created.title = "Prompter"
+        created.identifier = NSUserInterfaceItemIdentifier("eyeline.prompter")
         created.setAccessibilityIdentifier("eyeline.prompter")
         created.titleVisibility = .hidden
         created.titlebarAppearsTransparent = true

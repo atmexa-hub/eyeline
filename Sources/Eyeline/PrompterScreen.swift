@@ -149,14 +149,14 @@ struct PrompterScreen: View {
             }
         }
         .onAppear {
-            publishLayout(session: session, probe: probe, placement: placement)
+            publishLayout(session: session, probe: probe, placement: placement, viewport: size.height)
         }
         .onChange(of: token) { _, _ in
-            publishLayout(session: session, probe: probe, placement: placement)
+            publishLayout(session: session, probe: probe, placement: placement, viewport: size.height)
         }
     }
 
-    private func publishLayout(session: PrompterSession, probe: LayoutResult, placement: GuidePlacement) {
+    private func publishLayout(session: PrompterSession, probe: LayoutResult, placement: GuidePlacement, viewport: Double) {
         if abs(session.readingInset - placement.bandTop) > 0.4 {
             session.readingInset = placement.bandTop
         }
@@ -171,6 +171,9 @@ struct PrompterScreen: View {
         }
         if abs(session.renderContentWidth - probe.contentWidth) > 0.2 {
             session.renderContentWidth = probe.contentWidth
+        }
+        if abs(session.viewportHeight - viewport) > 0.5 {
+            session.viewportHeight = viewport
         }
     }
 
@@ -453,13 +456,16 @@ struct PrompterScreen: View {
 
     private func markerProbe(session: PrompterSession, placement: GuidePlacement) -> some View {
         let label = markerText(session: session, placement: placement)
-        return Text(label.isEmpty ? " " : label)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.white.opacity(0.02))
+        return Text(label.isEmpty ? "pending" : label)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .frame(width: 1, height: 1)
+            .clipped()
+            .accessibilityElement(children: .ignore)
             .accessibilityIdentifier("eyeline.markerLine")
-            .accessibilityLabel(label)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, placement.bandTop)
+            .accessibilityLabel(label.isEmpty ? "pending" : label)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .allowsHitTesting(false)
     }
 

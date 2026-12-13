@@ -197,6 +197,28 @@ final class PrompterSession {
         }
     }
 
+    private func noteOpening() {
+        guard ProcessInfo.processInfo.environment["EYELINE_UITEST"] == "1" else { return }
+        let first = rowMetrics.first { !$0.text.isEmpty }
+        let line = [
+            "offset \(scroll.offset)",
+            "display \(scroll.displayOffset)",
+            "vel \(scroll.velocity)",
+            "cue \(scroll.cueTarget ?? -1)",
+            "pin \(pinOpeningLine)",
+            "panel \(panelHeight)",
+            "target \(AppModel.shared.settings.height)",
+            "viewport \(viewportHeight)",
+            "inset \(readingInset)",
+            "content \(scroll.contentHeight)",
+            "mode \(AppModel.shared.settings.scrollMode)",
+            "rows \(rowMetrics.count)",
+            "firstTop \(first?.top ?? -1)",
+            "first \(first?.text ?? "")",
+        ].joined(separator: " ")
+        try? line.write(toFile: "/tmp/eyeline-marker.txt", atomically: true, encoding: .utf8)
+    }
+
     func pauseOrResume() {
         switch phase {
         case .idle:
@@ -411,6 +433,7 @@ final class PrompterSession {
         scroll.viewportHeight = viewportHeight
         scroll.tick(dt: dt, desiredSpeed: advance, settleOverscroll: !scroll.dragging)
         holdOpeningLine(panelHeight: panelHeight, targetHeight: settings.height)
+        noteOpening()
         if settings.loopScript, scroll.atEnd, speed > 0, !scroll.dragging, scroll.cueTarget == nil {
             scroll.offset = 0
         }
