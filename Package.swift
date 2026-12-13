@@ -29,6 +29,7 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("PDFKit"),
+                .linkedFramework("ServiceManagement"),
             ]
         ),
         .testTarget(

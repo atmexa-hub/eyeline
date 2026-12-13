@@ -41,6 +41,11 @@ struct StatusMenu: View {
         Button("Settings…") {
             model.showSettings()
         }
+        Button("Welcome…") {
+            NSApp.activate()
+            NotificationCenter.default.post(name: .eyelineShowOnboarding, object: nil)
+            NSApp.windows.first { $0.identifier?.rawValue == "eyeline.editor" }?.makeKeyAndOrderFront(nil)
+        }
         Divider()
         Button("Quit Eyeline") {
             NSApp.terminate(nil)

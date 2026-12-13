@@ -51,6 +51,10 @@ struct EyelineCommands: Commands {
                 .keyboardShortcut("o", modifiers: [.command, .shift])
             Button("Export…") { AppModel.shared.scripts.exportSelected() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
+            Divider()
+            Button("Welcome to Eyeline") {
+                NotificationCenter.default.post(name: .eyelineShowOnboarding, object: nil)
+            }
         }
 
         CommandMenu("Prompter") {
@@ -67,6 +71,7 @@ struct EyelineCommands: Commands {
             Button("Slower") { AppModel.shared.session.slower() }
             Divider()
             Toggle("Floating Window", isOn: AppModel.shared.binding(\.floating))
+                .keyboardShortcut("f", modifiers: [.command, .shift])
         }
 
         CommandGroup(replacing: .systemServices) { }
@@ -82,6 +87,7 @@ struct EyelineCommands: Commands {
             UTType(filenameExtension: "md") ?? .plainText,
             UTType(filenameExtension: "markdown") ?? .plainText,
             UTType(filenameExtension: "txt") ?? .plainText,
+            UTType(filenameExtension: "docx") ?? .data,
         ]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false

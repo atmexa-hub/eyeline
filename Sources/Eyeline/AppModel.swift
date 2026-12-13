@@ -7,6 +7,7 @@ import SwiftUI
 extension Notification.Name {
     static let eyelineShowEditor = Notification.Name("eyeline.showEditor")
     static let eyelineShowSettings = Notification.Name("eyeline.showSettings")
+    static let eyelineShowOnboarding = Notification.Name("eyeline.showOnboarding")
 }
 
 @MainActor
