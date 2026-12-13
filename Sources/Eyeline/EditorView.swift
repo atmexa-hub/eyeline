@@ -565,9 +565,11 @@ struct WindowRestorer: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = NSView(frame: .zero)
         DispatchQueue.main.async {
-            guard let window = view.window else { return }
-            window.identifier = NSUserInterfaceItemIdentifier("eyeline.editor")
-            WindowMemory.restore(window)
+            MainActor.assumeIsolated {
+                guard let window = view.window else { return }
+                window.identifier = NSUserInterfaceItemIdentifier("eyeline.editor")
+                WindowMemory.restore(window)
+            }
         }
         return view
     }
@@ -575,6 +577,7 @@ struct WindowRestorer: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
+@MainActor
 enum WindowMemory {
     private static let key = "eyeline.editor.frame"
     private static var observing = false
@@ -618,7 +621,7 @@ enum WindowMemory {
             let frame = window.frame
             UserDefaults.standard.set(
                 ["x": frame.origin.x, "y": frame.origin.y, "w": frame.size.width, "h": frame.size.height],
-                forKey: key
+                forKey: WindowMemory.key
             )
         }
     }
