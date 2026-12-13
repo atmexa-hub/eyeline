@@ -143,6 +143,13 @@ struct PrompterScreen: View {
             if session.phase == .live {
                 hoverChrome(settings: settings, session: session, size: size, placement: placement)
             }
+            Text(" ")
+                .frame(width: 120, height: 28)
+                .contentShape(Rectangle())
+                .accessibilityIdentifier("eyeline.panelBottom")
+                .accessibilityLabel("prompter bottom")
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, 10)
             if session.chromeHot || barVisible, session.phase == .live {
                 grips(floating: settings.floating)
                     .allowsHitTesting(false)
@@ -275,7 +282,6 @@ struct PrompterScreen: View {
             metrics: metrics,
             readingInset: bandTop
         )
-        .equatable()
         .transaction { $0.disablesAnimations = true }
         .onPreferenceChange(RowKey.self) { rows in
             if rows != session.rowMetrics {
@@ -782,16 +788,12 @@ private struct StageButton: View {
     }
 }
 
-private struct ScriptCanvas: View, @MainActor Equatable {
+private struct ScriptCanvas: View {
     var token: Int
     var lines: [ScriptLine]
     var settings: PrompterSettings
     var metrics: LayoutMetrics
     var readingInset: Double
-
-    static func == (lhs: ScriptCanvas, rhs: ScriptCanvas) -> Bool {
-        lhs.token == rhs.token
-    }
 
     var body: some View {
         let color = settings.textColor.color

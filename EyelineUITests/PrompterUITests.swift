@@ -57,6 +57,9 @@ final class PrompterUITests: XCTestCase {
               let bitmap = NSBitmapImageRep(data: tiff),
               let png = bitmap.representation(using: .png, properties: [:]) else { return }
         try? png.write(to: shotsDirectory().appendingPathComponent("\(name).png"))
+        if let note = try? String(contentsOfFile: "/tmp/eyeline-marker.txt", encoding: .utf8) {
+            try? note.write(to: shotsDirectory().appendingPathComponent("\(name).txt"), atomically: true, encoding: .utf8)
+        }
     }
 
     private func marker(_ app: XCUIApplication) -> XCUIElement {
@@ -95,17 +98,17 @@ final class PrompterUITests: XCTestCase {
     func testHoverBarStopsThePrompter() throws {
         let app = try launch(width: 680, height: 320)
         startAndWaitForFirstLine(app, shot: "before-hover")
-        let panel = prompter(app)
-        XCTAssertTrue(panel.waitForExistence(timeout: 4))
-        let bottom = panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92))
+        let bottom = app.descendants(matching: .any).matching(identifier: "eyeline.panelBottom").firstMatch
+        XCTAssertTrue(bottom.waitForExistence(timeout: 4))
         bottom.hover()
-        let stop = app.buttons.matching(identifier: "eyeline.stop").firstMatch
+        let stop = app.buttons["eyeline.stop"].firstMatch
         XCTAssertTrue(stop.waitForExistence(timeout: 4), "the hover bar Stop button did not appear")
         save("hover-bar")
         stop.click()
-        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: panel)
+        let markerGone = marker(app)
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: markerGone)
         wait(for: [closed], timeout: 4)
-        XCTAssertTrue(app.windows["Eyeline"].exists, "the dashboard closed with the prompter")
+        XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 4), "the dashboard did not remain")
         save("after-stop")
     }
 }
