@@ -751,8 +751,8 @@ final class FirstMouseButton: NSButton {
     }
 
     func send() {
-        guard let action, let target = target as? NSObject else { return }
-        _ = target.perform(action, with: self)
+        guard let action else { return }
+        NSApp.sendAction(action, to: target, from: self)
     }
 }
 
@@ -775,11 +775,11 @@ final class HoverStrip: NSVisualEffectView {
         isHidden = true
         alphaValue = 0
         setAccessibilityIdentifier("eyeline.hoverBar")
-        _ = make("pause.fill", "Pause", "eyeline.pause", #selector(pause))
-        _ = make("arrow.counterclockwise", "Restart", "eyeline.restart", #selector(restart))
-        _ = make("slider.horizontal.3", "Quick Settings", "eyeline.quick", #selector(quick))
-        _ = make("rectangle.topthird.inset.filled", "Dock under camera", "eyeline.dock", #selector(dock))
-        _ = make("xmark", "Stop", "eyeline.stop", #selector(stopPrompter))
+        _ = make("pause.fill", "Pause", "eyeline.pause", #selector(pause(_:)))
+        _ = make("arrow.counterclockwise", "Restart", "eyeline.restart", #selector(restart(_:)))
+        _ = make("slider.horizontal.3", "Quick Settings", "eyeline.quick", #selector(quick(_:)))
+        _ = make("rectangle.topthird.inset.filled", "Dock under camera", "eyeline.dock", #selector(dock(_:)))
+        _ = make("xmark", "Stop", "eyeline.stop", #selector(stopPrompter(_:)))
         let stack = NSStackView(views: [pauseButton, restartButton, quickButton, dockButton, stopButton])
         stack.orientation = .horizontal
         stack.spacing = 6
@@ -845,24 +845,24 @@ final class HoverStrip: NSVisualEffectView {
         return button
     }
 
-    @objc private func stopPrompter() {
+    @objc private func stopPrompter(_ sender: Any?) {
         try? "stopped".write(toFile: "/tmp/eyeline-stopped", atomically: true, encoding: .utf8)
         MainActor.assumeIsolated { AppModel.shared.session.stop() }
     }
 
-    @objc private func pause() {
+    @objc private func pause(_ sender: Any?) {
         MainActor.assumeIsolated { AppModel.shared.session.pauseOrResume() }
     }
 
-    @objc private func restart() {
+    @objc private func restart(_ sender: Any?) {
         MainActor.assumeIsolated { AppModel.shared.session.restart() }
     }
 
-    @objc private func dock() {
+    @objc private func dock(_ sender: Any?) {
         MainActor.assumeIsolated { AppModel.shared.settings.floating = false }
     }
 
-    @objc private func quick() {
+    @objc private func quick(_ sender: Any?) {
         MainActor.assumeIsolated {
             let session = AppModel.shared.session
             session.quickSettingsOpen.toggle()
