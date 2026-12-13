@@ -695,6 +695,16 @@ final class PrompterPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown,
+           let container = contentView as? PrompterContainer,
+           !container.strip.isHidden,
+           container.strip.alphaValue > 0.2 {
+            let local = container.strip.convert(event.locationInWindow, from: nil)
+            if container.strip.bounds.contains(local) {
+                container.strip.press(at: local)
+                return
+            }
+        }
         if event.type == .scrollWheel {
             let delta = event.scrollingDeltaY
             let precise = event.hasPreciseScrollingDeltas
@@ -740,7 +750,7 @@ final class FirstMouseButton: NSButton {
         return true
     }
 
-    private func send() {
+    func send() {
         guard let action, let target = target as? NSObject else { return }
         _ = target.perform(action, with: self)
     }
@@ -792,6 +802,18 @@ final class HoverStrip: NSVisualEffectView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, alphaValue > 0.2 else { return nil }
         return super.hitTest(point)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        press(at: convert(event.locationInWindow, from: nil))
+    }
+
+    func press(at point: NSPoint) {
+        let buttons = [pauseButton, restartButton, quickButton, dockButton, stopButton]
+        guard !buttons.isEmpty else { return }
+        let slot = bounds.width / CGFloat(buttons.count)
+        let index = min(buttons.count - 1, max(0, Int(point.x / max(slot, 1))))
+        buttons[index].send()
     }
 
     func setPaused(_ paused: Bool) {
