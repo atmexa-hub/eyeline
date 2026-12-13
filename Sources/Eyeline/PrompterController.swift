@@ -727,13 +727,22 @@ final class PrompterHost: NSHostingView<PrompterScreen> {
 final class FirstMouseButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// A non-activating panel never becomes key, so the normal click waits for a
+    /// mouse-up that is not delivered. Fire on the first mouse-down.
     override func mouseDown(with event: NSEvent) {
-        super.mouseDown(with: event)
+        isHighlighted = true
+        send()
+        isHighlighted = false
     }
 
     override func accessibilityPerformPress() -> Bool {
-        performClick(nil)
+        send()
         return true
+    }
+
+    private func send() {
+        guard let action else { return }
+        NSApp.sendAction(action, to: target, from: self)
     }
 }
 
