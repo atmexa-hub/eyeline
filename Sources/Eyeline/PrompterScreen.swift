@@ -11,7 +11,10 @@ struct RowMetric: Equatable, Identifiable {
 
 struct PrompterScreen: View {
     private var model: AppModel { AppModel.shared }
-    @State private var dragOrigin: CGPoint?
+    @State private var barVisible = false
+    @State private var hideBar: Task<Void, Never>?
+    @State private var quickOpen = false
+    @State private var presetName = ""
 
     var body: some View {
         let session = model.session
@@ -29,8 +32,37 @@ struct PrompterScreen: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .clipShape(shape)
         }
+        .onAppear {
+            if model.session.chromeHot || model.session.hovering {
+                revealBar(true)
+            }
+        }
+        .onChange(of: model.session.chromeHot) { _, hot in
+            revealBar(hot || quickOpen)
+        }
         .onChange(of: model.session.phase) { _, phase in
-            if phase != .live { dragOrigin = nil }
+            if phase != .live {
+                barVisible = false
+                quickOpen = false
+                model.session.quickSettingsOpen = false
+            }
+        }
+    }
+
+    private func revealBar(_ show: Bool) {
+        hideBar?.cancel()
+        if show {
+            withAnimation(.easeOut(duration: 0.22)) { barVisible = true }
+            return
+        }
+        hideBar = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.35)) {
+                barVisible = false
+                quickOpen = false
+                model.session.quickSettingsOpen = false
+            }
         }
     }
 
@@ -66,7 +98,7 @@ struct PrompterScreen: View {
                 .gesture(windowDrag)
             innerGlow(size: size, level: session.glowLevel, color: settings.glow.color.color, intensity: settings.glowIntensity)
                 .allowsHitTesting(false)
-            ZStack {
+            ZStack(alignment: .top) {
                 scriptLayer(
                     parsed: parsed,
                     settings: settings,
@@ -102,13 +134,14 @@ struct PrompterScreen: View {
                 countdown(value)
                     .allowsHitTesting(false)
             }
-            if session.hovering, session.phase == .live {
-                controls(settings: settings, session: session)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, 16)
-                    .padding(.horizontal, 12)
+            if session.dockMagnet {
+                shape.strokeBorder(settings.glow.color.color.opacity(0.85), lineWidth: 2)
+                    .allowsHitTesting(false)
             }
-            if session.hovering, session.phase == .live {
+            if session.phase == .live {
+                hoverChrome(settings: settings, session: session, size: size, placement: placement)
+            }
+            if session.chromeHot || barVisible, session.phase == .live {
                 grips(floating: settings.floating)
                     .allowsHitTesting(false)
             }
@@ -140,24 +173,12 @@ struct PrompterScreen: View {
     }
 
     private var windowDrag: some Gesture {
-        DragGesture(minimumDistance: 2)
-            .onChanged { value in
-                let session = model.session
-                guard model.settings.floating, session.phase == .live, !session.collapsed else { return }
-                if dragOrigin == nil {
-                    let frame = PrompterController.shared.logicalFrame
-                    dragOrigin = CGPoint(
-                        x: CGFloat(model.settings.floatingX ?? Double(frame.origin.x)),
-                        y: CGFloat(model.settings.floatingY ?? Double(frame.origin.y))
-                    )
-                }
-                guard let dragOrigin else { return }
-                PrompterController.shared.moveFloating(
-                    to: CGPoint(x: dragOrigin.x + value.translation.width, y: dragOrigin.y - value.translation.height)
-                )
+        DragGesture(minimumDistance: 8)
+            .onChanged { _ in
+                PrompterController.shared.dragFromBackground(mouse: NSEvent.mouseLocation)
             }
             .onEnded { _ in
-                dragOrigin = nil
+                PrompterController.shared.endBackgroundDrag()
             }
     }
 
@@ -175,10 +196,11 @@ struct PrompterScreen: View {
 
     @ViewBuilder
     private func background(settings: PrompterSettings, session: PrompterSession, shape: UnevenRoundedRectangle) -> some View {
+        let fill = settings.panelFill.color.opacity(settings.panelOpacity)
         if settings.floating, session.phase == .live {
             ZStack {
                 floatingGlass(shape)
-                shape.fill(Color.black.opacity(0.55))
+                shape.fill(fill.opacity(0.72))
                 shape.strokeBorder(
                     LinearGradient(
                         colors: [.white.opacity(0.55), .white.opacity(0.08), .white.opacity(0.28)],
@@ -189,7 +211,7 @@ struct PrompterScreen: View {
                 )
             }
         } else {
-            shape.fill(Color.black)
+            shape.fill(fill)
         }
     }
 
@@ -253,6 +275,7 @@ struct PrompterScreen: View {
         .onPreferenceChange(RowKey.self) { rows in
             if rows != session.rowMetrics {
                 session.rowMetrics = rows
+                session.alignOpeningLine()
             }
         }
         .onPreferenceChange(ContentHeightKey.self) { height in
@@ -272,7 +295,7 @@ struct PrompterScreen: View {
     }
 
     private func readingBand(settings: PrompterSettings, placement: GuidePlacement, contentWidth: Double) -> some View {
-        let tint = settings.highlight == .none ? Color.clear : settings.glow.color.color.opacity(0.16)
+        let tint = settings.highlight == .none ? Color.clear : settings.highlightTint.color.opacity(0.22)
         return RoundedRectangle(cornerRadius: 8, style: .continuous)
             .fill(tint)
             .overlay {
@@ -435,50 +458,61 @@ struct PrompterScreen: View {
             .background(Color.black.opacity(0.35))
     }
 
-    private func controls(settings: PrompterSettings, session: PrompterSession) -> some View {
-        ViewThatFits(in: .horizontal) {
-            controlBar(settings: settings, session: session, compact: false)
-            controlBar(settings: settings, session: session, compact: true)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background {
-            Capsule(style: .continuous)
-                .fill(Color.black.opacity(0.72))
-                .overlay {
+    private func hoverChrome(
+        settings: PrompterSettings,
+        session: PrompterSession,
+        size: CGSize,
+        placement: GuidePlacement
+    ) -> some View {
+        let room = max(72, size.height - placement.bandTop - placement.bandHeight - 52)
+        return VStack(spacing: 8) {
+            Spacer(minLength: 0)
+            if quickOpen && barVisible {
+                QuickSettingsCard(presetName: $presetName)
+                    .frame(maxWidth: min(size.width - 24, 360), maxHeight: min(room, 280))
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+            controlBar(session: session)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background {
                     Capsule(style: .continuous)
-                        .strokeBorder(.white.opacity(0.18), lineWidth: 0.6)
+                        .fill(.ultraThinMaterial)
+                        .overlay { Capsule(style: .continuous).strokeBorder(.white.opacity(0.22), lineWidth: 0.6) }
                 }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+                .opacity(barVisible ? 1 : 0)
+                .allowsHitTesting(barVisible)
         }
+        .animation(.easeInOut(duration: 0.28), value: quickOpen)
     }
 
-    private func controlBar(settings: PrompterSettings, session: PrompterSession, compact: Bool) -> some View {
-        HStack(spacing: 6) {
-            if !compact {
-                StageButton(systemName: "minus", help: "Slower") { session.slower() }
-                Text("\(Int(settings.speed.rounded()))")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-                    .frame(minWidth: 28)
-                StageButton(systemName: "plus", help: "Faster") { session.faster() }
-            }
+    private func controlBar(session: PrompterSession) -> some View {
+        HStack(spacing: 4) {
             StageButton(
                 systemName: session.latchedPause ? "play.fill" : "pause.fill",
-                help: session.latchedPause ? "Resume" : "Pause"
+                help: session.latchedPause ? "Play" : "Pause"
             ) {
                 session.pauseOrResume()
             }
-            StageButton(systemName: "chevron.down", help: "Collapse to the notch") {
-                session.collapse()
+            StageButton(systemName: "arrow.counterclockwise", help: "Restart from the top") {
+                session.restart()
             }
-            StageButton(
-                systemName: settings.floating ? "rectangle.topthird.inset.filled" : "macwindow",
-                help: settings.floating ? "Sit under the camera" : "Detach into a floating window"
-            ) {
-                model.settings.floating.toggle()
+            StageButton(systemName: "slider.horizontal.3", help: "Quick Settings") {
+                quickOpen.toggle()
+                session.quickSettingsOpen = quickOpen
+                if quickOpen { revealBar(true) }
             }
-            StageButton(systemName: "stop.fill", help: "Stop") { session.stop() }
+            StageButton(systemName: "rectangle.topthird.inset.filled", help: "Dock under camera") {
+                model.settings.floating = false
+            }
+            .disabled(!model.settings.floating)
+            StageButton(systemName: "xmark", help: "Stop and close") {
+                quickOpen = false
+                session.quickSettingsOpen = false
+                session.stop()
+            }
         }
     }
 
@@ -531,6 +565,177 @@ struct PrompterScreen: View {
         .padding(.vertical, 8)
         .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .padding(.horizontal, 18)
+    }
+}
+
+private struct QuickSettingsCard: View {
+    @Binding var presetName: String
+    private var model: AppModel { AppModel.shared }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                stepRow("Speed", value: "\(Int(model.settings.speed.rounded()))") {
+                    model.session.slower()
+                } up: {
+                    model.session.faster()
+                }
+                Slider(value: Binding(
+                    get: { model.settings.speed },
+                    set: { model.settings.speed = SpeedSteps.nearest($0) }
+                ), in: 8...128)
+                stepRow("Text", value: "\(Int(model.settings.textSize.rounded()))") {
+                    model.settings.textSize = max(16, model.settings.textSize - 2)
+                } up: {
+                    model.settings.textSize = min(96, model.settings.textSize + 2)
+                }
+                stepRow("Width", value: "\(Int(model.settings.width.rounded()))") {
+                    model.settings.width = max(180, model.settings.width - 40)
+                } up: {
+                    model.settings.width = min(1800, model.settings.width + 40)
+                }
+                HStack(spacing: 6) {
+                    ForEach([("S", 460.0, 200.0), ("M", 680.0, 300.0), ("L", 1040.0, 460.0)], id: \.0) { item in
+                        Button(item.0) {
+                            model.settings.width = item.1
+                            model.settings.height = item.2
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                Text("Look")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.7))
+                swatches("Text", colors: [.paper, .mist, .amber, .lens], selection: model.binding(\.textColor))
+                swatches("Highlight", colors: [.paper, .amber, .lens, GlowPalette.copper.color], selection: model.binding(\.highlightTint))
+                HStack {
+                    Text("Panel")
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                    Slider(value: model.binding(\.panelOpacity), in: 0.45...1)
+                }
+                swatches("Fill", colors: [PromptColor(red: 0, green: 0, blue: 0), .mist, GlowPalette.harbor.color, GlowPalette.violet.color], selection: model.binding(\.panelFill))
+                HStack(spacing: 6) {
+                    ForEach(GlowPalette.allCases, id: \.rawValue) { glow in
+                        Button {
+                            model.settings.glow = glow
+                            model.settings.beamColor = glow.color
+                        } label: {
+                            Circle().fill(glow.color.color).frame(width: 16, height: 16)
+                        }
+                        .buttonStyle(.plain)
+                        .help(glow.title)
+                    }
+                }
+                HStack {
+                    Text("Read dim")
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                    Slider(value: model.binding(\.readDim), in: 0...0.85)
+                }
+                Picker("Font", selection: model.binding(\.font)) {
+                    ForEach(PromptFont.allCases, id: \.rawValue) { font in
+                        Text(font.title).tag(font)
+                    }
+                }
+                .labelsHidden()
+                HStack {
+                    Text("Spacing")
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                    Slider(value: model.binding(\.lineSpacing), in: 0.9...2.2)
+                }
+                Toggle("Voice scroll", isOn: Binding(
+                    get: { model.settings.scrollMode == .voice },
+                    set: { on in
+                        model.settings.scrollMode = on ? .voice : .continuous
+                        model.settings.voiceEnabled = on
+                    }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                Toggle("Mirror", isOn: model.binding(\.mirrorText))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                Text("Presets")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.7))
+                HStack {
+                    ForEach(LookPreset.builtins, id: \.id) { preset in
+                        Button(preset.name) { model.settings.apply(preset) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+                }
+                if !model.settings.presets.isEmpty {
+                    HStack {
+                        ForEach(model.settings.presets) { preset in
+                            Button(preset.name) { model.settings.apply(preset) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                        }
+                    }
+                }
+                HStack {
+                    TextField("Preset name", text: $presetName)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Save") {
+                        let name = presetName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !name.isEmpty else { return }
+                        model.settings.presets.append(model.settings.capturingLook(named: name))
+                        presetName = ""
+                    }
+                    .disabled(presetName.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .padding(12)
+        }
+        .foregroundStyle(.white)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(.white.opacity(0.2), lineWidth: 0.6)
+        }
+    }
+
+    private func stepRow(_ title: String, value: String, down: @escaping () -> Void, up: @escaping () -> Void) -> some View {
+        HStack {
+            Text(title)
+                .font(.caption)
+                .frame(width: 52, alignment: .leading)
+            Button(action: down) { Image(systemName: "minus") }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            Text(value)
+                .font(.caption.monospacedDigit())
+                .frame(minWidth: 36)
+            Button(action: up) { Image(systemName: "plus") }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
+    }
+
+    private func swatches(_ title: String, colors: [PromptColor], selection: Binding<PromptColor>) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.white)
+                .frame(width: 64, alignment: .leading)
+            ForEach(Array(colors.enumerated()), id: \.offset) { _, swatch in
+                Button {
+                    selection.wrappedValue = swatch
+                } label: {
+                    Circle()
+                        .fill(swatch.color)
+                        .frame(width: 16, height: 16)
+                        .overlay {
+                            Circle().strokeBorder(.white.opacity(selection.wrappedValue == swatch ? 0.9 : 0.2), lineWidth: 1)
+                        }
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 }
 

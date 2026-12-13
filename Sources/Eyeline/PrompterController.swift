@@ -197,6 +197,57 @@ final class PrompterController: NSObject, NSWindowDelegate {
         panel?.invalidateShadow()
     }
 
+    private var grabOffset: CGPoint?
+
+    /// Drags the panel by its background. A notch panel detaches into a floating window; dropping it on the camera docks it again.
+    func dragFromBackground(mouse: CGPoint) {
+        guard session.phase == .live, !session.collapsed, !closing else { return }
+        moving = true
+        if grabOffset == nil {
+            grabOffset = CGPoint(x: mouse.x - logicalFrame.origin.x, y: mouse.y - logicalFrame.origin.y)
+        }
+        guard let grabOffset else { return }
+        var frame = logicalFrame
+        frame.origin = CGPoint(x: mouse.x - grabOffset.x, y: mouse.y - grabOffset.y)
+        if let anchor {
+            frame = fitted(frame, on: anchor, floating: true)
+        }
+        let magnet = dockZone(contains: frame)
+        if session.dockMagnet != magnet {
+            session.dockMagnet = magnet
+        }
+        var next = settings
+        next.floating = true
+        next.floatingX = Double(frame.origin.x)
+        next.floatingY = Double(frame.origin.y)
+        settings = next
+        snap(to: frame, top: 22, bottom: 22)
+        remember(frame)
+        panel?.setFrame(frame, display: true)
+    }
+
+    func endBackgroundDrag() {
+        let dock = session.dockMagnet
+        grabOffset = nil
+        session.dockMagnet = false
+        moving = false
+        if dock {
+            var next = settings
+            next.floating = false
+            settings = next
+            syncTargets()
+        }
+    }
+
+    private func dockZone(contains frame: CGRect) -> Bool {
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? anchor?.screen
+        guard let screen else { return false }
+        let nearTop = frame.maxY >= screen.frame.maxY - 36
+        let nearCenter = abs(frame.midX - screen.frame.midX) < 220
+        return nearTop && nearCenter
+    }
+
     func moveFloating(to origin: CGPoint) {
         guard settings.floating, session.phase == .live, !session.collapsed, !closing else { return }
         moving = true
@@ -247,7 +298,7 @@ final class PrompterController: NSObject, NSWindowDelegate {
         if !closing {
             session.tick(dt: dt)
         }
-        if !resizing {
+        if !resizing && !moving {
             if reduceMotion {
                 xSpring.snap(to: xSpring.target)
                 ySpring.snap(to: ySpring.target)
@@ -528,6 +579,8 @@ final class PrompterPanel: NSPanel {
             let session = AppModel.shared.session
             guard session.phase == .live else { return false }
             switch event.keyCode {
+            case 53: session.stop()
+            case 15: session.restart()
             case 126: session.faster()
             case 125: session.slower()
             case 124: session.nextCue()
@@ -622,7 +675,10 @@ final class PrompterContainer: NSView {
 
     override func mouseExited(with event: NSEvent) {
         MainActor.assumeIsolated {
-            AppModel.shared.session.setHovering(false)
+            let session = AppModel.shared.session
+            if !TourDriver.shared.lockHover {
+                session.chromeHot = false
+            }
             NSCursor.arrow.set()
         }
     }
@@ -635,10 +691,12 @@ final class PrompterContainer: NSView {
     }
 
     private func updateHover(at point: NSPoint) {
-        let inside = bounds.contains(point)
         MainActor.assumeIsolated {
-            guard AppModel.shared.session.phase == .live else { return }
-            AppModel.shared.session.setHovering(inside)
+            let session = AppModel.shared.session
+            guard session.phase == .live, !TourDriver.shared.lockHover else { return }
+            let strip = point.y - bounds.minY
+            let reach: CGFloat = session.quickSettingsOpen ? bounds.height * 0.62 : 56
+            session.chromeHot = bounds.contains(point) && strip >= 0 && strip <= reach
         }
     }
 
@@ -693,10 +751,10 @@ final class PrompterContainer: NSView {
         if edges.affectsWidth && edges.affectsHeight { return .crosshair }
         if edges.affectsWidth { return .resizeLeftRight }
         if edges.affectsHeight { return .resizeUpDown }
-        let floating = MainActor.assumeIsolated {
-            AppModel.shared.settings.floating && AppModel.shared.session.phase == .live && !AppModel.shared.session.collapsed
+        let live = MainActor.assumeIsolated {
+            AppModel.shared.session.phase == .live && !AppModel.shared.session.collapsed
         }
-        return floating ? .openHand : .arrow
+        return live ? .openHand : .arrow
     }
 }
 

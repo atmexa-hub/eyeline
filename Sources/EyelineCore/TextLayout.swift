@@ -191,6 +191,22 @@ public enum TextLayout {
         return spans.count - 1
     }
 
+    /// Scroll offset that puts the first line on the eyeline, not partway through the script.
+    public static func openingOffset(firstLineTop: Double, guide: Double) -> Double {
+        max(0, firstLineTop - guide)
+    }
+
+    /// True when the first line covers the reading marker at this offset.
+    public static func openingLineIsOnMarker(
+        firstLineTop: Double,
+        lineHeight: Double,
+        guide: Double,
+        offset: Double
+    ) -> Bool {
+        let top = firstLineTop - offset
+        return top <= guide + 0.6 && top + max(lineHeight, 1) >= guide - 0.6
+    }
+
     public static func placeGuide(
         viewport: Double,
         lineHeight: Double,

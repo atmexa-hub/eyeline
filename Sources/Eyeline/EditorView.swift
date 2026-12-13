@@ -100,6 +100,9 @@ struct EditorView: View {
         }
         .onChange(of: model.scripts.selectedID) { _, id in
             model.scripts.noteOpened(id)
+            if model.session.phase == .live {
+                model.session.restart()
+            }
         }
     }
 
@@ -129,6 +132,13 @@ struct EditorView: View {
             .controlSize(.large)
             .help("Start (⌘↩)")
             .disabled(model.scripts.selected == nil && !model.session.isPresenting)
+        }
+        ToolbarItem(placement: .automatic) {
+            Button("Resume") {
+                model.session.start(resume: true)
+            }
+            .disabled(model.session.isPresenting || model.session.storedOffset() == nil)
+            .help("Resume where you left off")
         }
         ToolbarItem(placement: .automatic) {
             Picker("Mode", selection: model.binding(\.floating)) {

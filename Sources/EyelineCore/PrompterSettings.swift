@@ -62,6 +62,9 @@ public struct PrompterSettings: Codable, Equatable, Sendable {
     public var autoFit: Bool
     public var glow: GlowPalette
     public var glowIntensity: Double
+    public var panelFill: PromptColor
+    public var panelOpacity: Double
+    public var highlightTint: PromptColor
     public var scrollMode: ScrollMode
     public var adaptiveTempo: Bool
     public var noiseSuppression: Bool
@@ -108,6 +111,9 @@ public struct PrompterSettings: Codable, Equatable, Sendable {
         autoFit: Bool = true,
         glow: GlowPalette = .copper,
         glowIntensity: Double = 0.85,
+        panelFill: PromptColor = PromptColor(red: 0, green: 0, blue: 0),
+        panelOpacity: Double = 1,
+        highlightTint: PromptColor = GlowPalette.copper.color,
         scrollMode: ScrollMode = .voice,
         adaptiveTempo: Bool = true,
         noiseSuppression: Bool = false,
@@ -153,6 +159,9 @@ public struct PrompterSettings: Codable, Equatable, Sendable {
         self.autoFit = autoFit
         self.glow = glow
         self.glowIntensity = glowIntensity
+        self.panelFill = panelFill
+        self.panelOpacity = panelOpacity
+        self.highlightTint = highlightTint
         self.scrollMode = scrollMode
         self.adaptiveTempo = adaptiveTempo
         self.noiseSuppression = noiseSuppression
@@ -255,6 +264,7 @@ public struct PrompterSettings: Codable, Equatable, Sendable {
         readDim = min(max(readDim, 0), 0.85)
         fadeAmount = min(max(fadeAmount, 0), 1)
         glowIntensity = min(max(glowIntensity, 0), 1)
+        panelOpacity = min(max(panelOpacity, 0.45), 1)
         countdownSeconds = min(max(countdownSeconds, 0), 10)
         visibleLines = min(max(visibleLines, 0), 18)
         if displayID < 0 { displayID = 0 }
@@ -298,6 +308,9 @@ public struct PrompterSettings: Codable, Equatable, Sendable {
         try container.encode(autoFit, forKey: .autoFit)
         try container.encode(glow, forKey: .glow)
         try container.encode(glowIntensity, forKey: .glowIntensity)
+        try container.encode(panelFill, forKey: .panelFill)
+        try container.encode(panelOpacity, forKey: .panelOpacity)
+        try container.encode(highlightTint, forKey: .highlightTint)
         try container.encode(scrollMode, forKey: .scrollMode)
         try container.encode(adaptiveTempo, forKey: .adaptiveTempo)
         try container.encode(noiseSuppression, forKey: .noiseSuppression)
@@ -318,6 +331,7 @@ public struct PrompterSettings: Codable, Equatable, Sendable {
         case floatingX, floatingY, font, weight, lineSpacing, letterSpacing, margin, highlight, readDim
         case fadeAmount, showGuide, flipVertical, visibleLines, autoFit, glow, glowIntensity, scrollMode
         case adaptiveTempo, noiseSuppression, countdownSeconds, hideFromCapture, launchAtLogin
+        case panelFill, panelOpacity, highlightTint
         case interfaceStyle, motion, largerText, displayID, presets, customShortcuts
     }
 
@@ -360,6 +374,9 @@ public struct PrompterSettings: Codable, Equatable, Sendable {
             glow = GlowPalette.nearest(to: beamColor)
         }
         glowIntensity = try container.decodeIfPresent(Double.self, forKey: .glowIntensity) ?? fallback.glowIntensity
+        panelFill = try container.decodeIfPresent(PromptColor.self, forKey: .panelFill) ?? fallback.panelFill
+        panelOpacity = try container.decodeIfPresent(Double.self, forKey: .panelOpacity) ?? fallback.panelOpacity
+        highlightTint = try container.decodeIfPresent(PromptColor.self, forKey: .highlightTint) ?? fallback.highlightTint
         if let storedMode = try container.decodeIfPresent(ScrollMode.self, forKey: .scrollMode) {
             scrollMode = storedMode
         } else {

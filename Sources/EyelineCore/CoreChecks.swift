@@ -147,6 +147,18 @@ enum CoreChecks {
         let guide = TextLayout.placeGuide(viewport: 220, lineHeight: 40, fadeAmount: 0.8, visibleLines: 0)
         expect(guide.fullyVisible, "reading line visible")
         expect(guide.bandTop + guide.bandHeight <= 220.01, "band inside the panel")
+        let opened = TextLayout.openingOffset(firstLineTop: guide.bandTop, guide: guide.bandTop)
+        expect(opened == 0, "a new session starts with the first line on the marker, not mid-script")
+        expect(
+            TextLayout.openingLineIsOnMarker(firstLineTop: guide.bandTop, lineHeight: 40, guide: guide.bandTop, offset: opened),
+            "opening line covers the marker"
+        )
+        let rescued = TextLayout.openingOffset(firstLineTop: 0, guide: 90)
+        expect(rescued == 0, "negative offsets are not used to hide the opening")
+        expect(
+            TextLayout.openingLineIsOnMarker(firstLineTop: 240, lineHeight: 32, guide: 90, offset: TextLayout.openingOffset(firstLineTop: 240, guide: 90)),
+            "a later first-line measurement still lands on the marker"
+        )
 
         expect(ScrollPolicy.pointsPerSecond(mode: .manual, base: 40, voiceOpen: true, paused: false, adaptive: true, level: 1) == 0, "manual holds")
         expect(ScrollPolicy.pointsPerSecond(mode: .voice, base: 40, voiceOpen: false, paused: false, adaptive: true, level: 0.8) == 0, "voice waits")

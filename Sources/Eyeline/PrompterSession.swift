@@ -44,6 +44,11 @@ final class PrompterSession {
     var rowMetrics: [RowMetric] = []
     var collapsed = false
     var ownedPreview = false
+    /// Mouse is in the bottom strip, so the discreet control bar may show.
+    var chromeHot = false
+    var quickSettingsOpen = false
+    /// The floating panel is over the camera and will dock if released.
+    var dockMagnet = false
     var linePositions: [Int: Double] = [:]
     var currentCueID: Int?
     var layoutGeneration = 0
@@ -62,6 +67,9 @@ final class PrompterSession {
     private var recordingSession = false
     private var sessionStartedAt: Date?
     private var noiseFloor = NoiseFloor()
+    private var pinOpeningLine = false
+
+    private static let resumeKey = "eyeline.resumeOffsets"
 
     var isPresenting: Bool { phase != .idle }
 
@@ -89,7 +97,7 @@ final class PrompterSession {
         }
     }
 
-    func start() {
+    func start(resume: Bool = false) {
         let upgrading = ownedPreview && phase != .idle
         guard phase == .idle || upgrading else { return }
         let store = AppModel.shared.scripts
@@ -106,6 +114,12 @@ final class PrompterSession {
         previewToken += 1
         collapsed = false
         scroll.reset()
+        rowMetrics = []
+        pinOpeningLine = true
+        if resume, let saved = storedOffset() {
+            scroll.offset = saved
+            pinOpeningLine = false
+        }
         latchedPause = false
         hovering = false
         heardSpeech = false
@@ -142,6 +156,7 @@ final class PrompterSession {
             if restoreEditor { AppModel.shared.showEditor() }
             return
         }
+        parkProgress()
         recordSessionIfNeeded()
         generation += 1
         phase = .idle
@@ -158,6 +173,23 @@ final class PrompterSession {
         if restoreEditor {
             AppModel.shared.showEditor()
         }
+    }
+
+    func restart() {
+        guard phase == .live || countdownValue != nil else { return }
+        scroll.reset()
+        rowMetrics = []
+        pinOpeningLine = true
+        latchedPause = false
+    }
+
+    func alignOpeningLine() {
+        guard pinOpeningLine else { return }
+        guard let first = rowMetrics.first(where: { !$0.text.isEmpty }) else { return }
+        scroll.offset = TextLayout.openingOffset(firstLineTop: first.top, guide: readingInset)
+        scroll.velocity = 0
+        scroll.cueTarget = nil
+        pinOpeningLine = false
     }
 
     func pauseOrResume() {
@@ -272,9 +304,7 @@ final class PrompterSession {
     func setHovering(_ value: Bool) {
         if !value, TourDriver.shared.lockHover { return }
         hovering = value
-        if value {
-            scroll.velocity = 0
-        }
+        chromeHot = value
     }
 
     func noteWheel(delta: Double, ended: Bool) {
@@ -361,7 +391,7 @@ final class PrompterSession {
             voiceGateOpen = false
         }
 
-        if hovering || latchedPause || collapsed || ownedPreview {
+        if latchedPause || collapsed || ownedPreview {
             scroll.velocity = 0
         }
         if manualHold > 0 {
@@ -432,7 +462,7 @@ final class PrompterSession {
 
     private func desiredSpeed(settings: PrompterSettings) -> Double {
         guard phase == .live else { return 0 }
-        let paused = hovering || latchedPause || scroll.dragging || manualHold > 0 || collapsed || ownedPreview
+        let paused = latchedPause || scroll.dragging || manualHold > 0 || collapsed || ownedPreview
         if paused { return 0 }
         if settings.scrollMode == .manual { return 0 }
         if settings.scrollMode == .voice && !voiceDenied {
@@ -458,6 +488,20 @@ final class PrompterSession {
             adaptive: settings.adaptiveTempo,
             level: voiceLevel
         )
+    }
+
+    private func parkProgress() {
+        guard let id = AppModel.shared.scripts.selectedID else { return }
+        var map = UserDefaults.standard.dictionary(forKey: Self.resumeKey) as? [String: Double] ?? [:]
+        map[id.uuidString] = scroll.offset
+        UserDefaults.standard.set(map, forKey: Self.resumeKey)
+    }
+
+    func storedOffset() -> Double? {
+        guard let id = AppModel.shared.scripts.selectedID else { return nil }
+        let map = UserDefaults.standard.dictionary(forKey: Self.resumeKey) as? [String: Double]
+        guard let value = map?[id.uuidString], value > 8 else { return nil }
+        return value
     }
 
     private func recordSessionIfNeeded() {
