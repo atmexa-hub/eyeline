@@ -726,6 +726,15 @@ final class PrompterHost: NSHostingView<PrompterScreen> {
 
 final class FirstMouseButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        performClick(nil)
+        return true
+    }
 }
 
 final class HoverStrip: NSVisualEffectView {

@@ -107,6 +107,7 @@ struct PrompterScreen: View {
                     bandTop: placement.bandTop,
                     token: token
                 )
+                .frame(width: size.width, height: size.height, alignment: .top)
                 .offset(y: CGFloat(-session.scroll.displayOffset))
                 if settings.highlight != .none, session.phase == .live {
                     readingBand(settings: settings, placement: placement, contentWidth: probe.contentWidth)
@@ -121,6 +122,7 @@ struct PrompterScreen: View {
                         .allowsHitTesting(false)
                 }
             }
+            .frame(width: size.width, height: size.height, alignment: .top)
             .scaleEffect(x: settings.mirrorText ? -1 : 1, y: settings.flipVertical ? -1 : 1, anchor: .center)
             .mask(fadeMask(size: size, placement: placement, readDim: settings.readDim))
             .opacity(session.phase == .live ? 1 : 0)
