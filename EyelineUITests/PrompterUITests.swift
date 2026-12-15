@@ -96,9 +96,6 @@ final class PrompterUITests: XCTestCase {
     }
 
     func testHoverBarStopsThePrompter() throws {
-        // TODO(v0.2.3): The hover bar draws and the Stop button is on screen, but this
-        // runner's click never reaches the non-activating panel, so the click is unverified.
-        throw XCTSkip("Hover-bar Stop click is not verified in XCUITest yet.")
         let app = try launch(width: 680, height: 320)
         startAndWaitForFirstLine(app, shot: "before-hover")
         let bottom = app.descendants(matching: .any).matching(identifier: "eyeline.panelBottom").firstMatch
@@ -112,11 +109,8 @@ final class PrompterUITests: XCTestCase {
         let markerGone = marker(app)
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: markerGone)
         let result = XCTWaiter.wait(for: [closed], timeout: 4)
-        let stopped = (try? String(contentsOfFile: "/tmp/eyeline-stopped", encoding: .utf8)) ?? "not stopped"
-        if result != .completed {
-            XCTFail("stop did not close the prompter (frame \(frame), \(stopped))")
-        }
-        XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 4), "the dashboard did not remain (\(stopped))")
+        XCTAssertEqual(result, .completed, "Stop did not close the prompter (button frame \(frame))")
+        XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 4), "Stop did not restore the dashboard")
         save("after-stop")
     }
 }

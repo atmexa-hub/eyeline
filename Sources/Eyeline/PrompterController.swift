@@ -695,16 +695,6 @@ final class PrompterPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown,
-           let container = contentView as? PrompterContainer,
-           !container.strip.isHidden,
-           container.strip.alphaValue > 0.2 {
-            let local = container.strip.convert(event.locationInWindow, from: nil)
-            if container.strip.bounds.contains(local) {
-                container.strip.press(at: local)
-                return
-            }
-        }
         if event.type == .scrollWheel {
             let delta = event.scrollingDeltaY
             let precise = event.hasPreciseScrollingDeltas
@@ -818,18 +808,6 @@ final class HoverStrip: NSVisualEffectView {
         return super.hitTest(point)
     }
 
-    override func mouseDown(with event: NSEvent) {
-        press(at: convert(event.locationInWindow, from: nil))
-    }
-
-    func press(at point: NSPoint) {
-        let buttons = [pauseButton, restartButton, quickButton, dockButton, stopButton]
-        guard !buttons.isEmpty else { return }
-        let slot = bounds.width / CGFloat(buttons.count)
-        let index = min(buttons.count - 1, max(0, Int(point.x / max(slot, 1))))
-        buttons[index].send()
-    }
-
     func setPaused(_ paused: Bool) {
         let name = paused ? "play.fill" : "pause.fill"
         pauseButton.image = NSImage(systemSymbolName: name, accessibilityDescription: paused ? "Play" : "Pause")
@@ -860,7 +838,6 @@ final class HoverStrip: NSVisualEffectView {
     }
 
     @objc private func stopPrompter(_ sender: Any?) {
-        try? "stopped".write(toFile: "/tmp/eyeline-stopped", atomically: true, encoding: .utf8)
         MainActor.assumeIsolated { AppModel.shared.session.stop() }
     }
 
@@ -951,14 +928,13 @@ final class PrompterContainer: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
-        if !strip.isHidden, strip.alphaValue > 0.2, strip.frame.contains(local) {
-            let hit = strip.hitTest(strip.convert(local, from: self))
-            if hit != nil { return hit }
-        }
+        // Both subviews expect the point in their superview's coordinates.
+        // Let AppKit find the button using the stack's actual layout.
+        if let hit = strip.hitTest(local) { return hit }
         if !edges(at: local).isEmpty {
             return self
         }
-        return hosting.hitTest(hosting.convert(point, from: superview))
+        return hosting.hitTest(local)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
