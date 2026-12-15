@@ -27,19 +27,26 @@ struct StatusMenu: View {
             NSApp.activate()
             openWindow(id: "editor")
         }
-        Button(model.session.isPresenting ? "Stop Prompter" : "Start Prompter") {
-            model.session.toggle()
+        Button("Stop Prompter") {
+            model.session.stop()
         }
-        Button(model.session.latchedPause ? "Resume" : "Pause") {
+        Button("Pause or Play") {
             model.session.pauseOrResume()
         }
-        .disabled(!model.session.isPresenting)
+        Button("Restart") {
+            model.session.restart()
+        }
         Divider()
         Button(model.settings.floating ? "Use Notch" : "Floating Window") {
             model.settings.floating.toggle()
         }
         Button("Settings…") {
             model.showSettings()
+        }
+        Button("Welcome…") {
+            NSApp.activate()
+            NotificationCenter.default.post(name: .eyelineShowOnboarding, object: nil)
+            NSApp.windows.first { $0.identifier?.rawValue == "eyeline.editor" }?.makeKeyAndOrderFront(nil)
         }
         Divider()
         Button("Quit Eyeline") {

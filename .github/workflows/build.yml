@@ -5,12 +5,17 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   dmg:
     runs-on: macos-latest
     steps:
       - name: Check out
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Show toolchain
         run: |
@@ -46,9 +51,63 @@ jobs:
             exit 1
           fi
 
+      - name: UI tests
+        run: |
+          set -euo pipefail
+          mkdir -p "$PWD/dist/uitest"
+          printf '%s\n' "$PWD/dist/Eyeline.app" > /tmp/eyeline-app-path
+          printf '%s\n' "$PWD/dist/uitest" > /tmp/eyeline-shots-path
+          xcodebuild test \
+            -project EyelineUITests/EyelineUITests.xcodeproj \
+            -scheme EyelineUITests \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$PWD/.build/uitest" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uitest-screenshots
+          path: dist/uitest/
+          if-no-files-found: warn
+
       - name: Upload Eyeline.dmg
         uses: actions/upload-artifact@v4
         with:
           name: Eyeline
           path: dist/Eyeline.dmg
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: dmg
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out release notes
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download Eyeline.dmg
+        uses: actions/download-artifact@v4
+        with:
+          name: Eyeline
+          path: dist
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ -f RELEASE_NOTES.md ]]; then
+            gh release create "$GITHUB_REF_NAME" dist/Eyeline.dmg \
+              --title "$GITHUB_REF_NAME" \
+              --notes-file RELEASE_NOTES.md
+          else
+            gh release create "$GITHUB_REF_NAME" dist/Eyeline.dmg \
+              --title "$GITHUB_REF_NAME" \
+              --generate-notes
+          fi

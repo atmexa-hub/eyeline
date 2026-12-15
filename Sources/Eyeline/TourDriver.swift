@@ -11,6 +11,7 @@ final class TourDriver {
 
     private(set) var active = false
     var settingsTab = 0
+    var settingsSection: SettingsSection = .prompter
     /// When set during a tour, the voice beam follows this level instead of the microphone.
     var previewLevel: Double?
     /// Keeps a scripted hover from being cleared by a mouse-exit on the CI desktop.
@@ -52,6 +53,7 @@ final class TourDriver {
         AppModel.shared.settings.voiceEnabled = true
         previewLevel = 0.82
         AppModel.shared.session.voiceLevel = 0.82
+        AppModel.shared.session.glowLevel = 0.82
         AppModel.shared.session.setHovering(false)
         AppModel.shared.session.layoutGeneration &+= 1
         await mark("voice-beam", settle: 0.9, dwell: 2.4)
@@ -77,13 +79,13 @@ final class TourDriver {
 
         // The SwiftUI Settings scene did not come forward under the CI window
         // server. Host the same SettingsView so each tab can be photographed.
-        showSettings(tab: 0)
+        showSettings(.prompter)
         await mark("settings-prompter", settle: 0.8, dwell: 2.2)
-        showSettings(tab: 1)
+        showSettings(.voice)
         await mark("settings-voice", settle: 0.45, dwell: 2.2)
-        showSettings(tab: 2)
+        showSettings(.shortcuts)
         await mark("settings-shortcuts", settle: 0.45, dwell: 2.2)
-        showSettings(tab: 3)
+        showSettings(.general)
         await mark("settings-privacy", settle: 0.45, dwell: 2.2)
         settingsWindow?.orderOut(nil)
 
@@ -133,15 +135,16 @@ final class TourDriver {
         """
     }
 
-    private func showSettings(tab: Int) {
-        settingsTab = tab
+    private func showSettings(_ section: SettingsSection) {
+        settingsSection = section
+        settingsTab = section.rawValue
         let host: NSHostingView<AnyView>
         if let existing = settingsWindow?.contentView as? NSHostingView<AnyView> {
             host = existing
         } else {
             host = NSHostingView(rootView: AnyView(SettingsView().environment(AppModel.shared)))
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 580, height: 620),
+                contentRect: NSRect(x: 0, y: 0, width: 920, height: 680),
                 styleMask: [.titled, .closable],
                 backing: .buffered,
                 defer: false

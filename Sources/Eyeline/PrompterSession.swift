@@ -37,6 +37,18 @@ final class PrompterSession {
     var readingInset: Double = 40
     var viewportHeight: Double = 300
     var contentWidth: Double = 600
+    var renderFontSize: Double = 32
+    var renderLineHeight: Double = 42
+    var renderMargin: Double = 28
+    var renderContentWidth: Double = 600
+    var rowMetrics: [RowMetric] = []
+    var collapsed = false
+    var ownedPreview = false
+    /// Mouse is in the bottom strip, so the discreet control bar may show.
+    var chromeHot = false
+    var quickSettingsOpen = false
+    /// The floating panel is over the camera and will dock if released.
+    var dockMagnet = false
     var linePositions: [Int: Double] = [:]
     var currentCueID: Int?
     var layoutGeneration = 0
@@ -51,6 +63,13 @@ final class PrompterSession {
     private var cachedKey = ""
     private var cachedParse = ParsedScript(lines: [], cues: [])
     private var pendingCueID: Int?
+    private var previewToken = 0
+    private var recordingSession = false
+    private var sessionStartedAt: Date?
+    private var noiseFloor = NoiseFloor()
+    private var pinOpeningLine = false
+
+    private static let resumeKey = "eyeline.resumeOffsets"
 
     var isPresenting: Bool { phase != .idle }
 
@@ -78,8 +97,9 @@ final class PrompterSession {
         }
     }
 
-    func start() {
-        guard phase == .idle else { return }
+    func start(resume: Bool = false) {
+        let upgrading = ownedPreview && phase != .idle
+        guard phase == .idle || upgrading else { return }
         let store = AppModel.shared.scripts
         if store.selected == nil {
             if store.scripts.isEmpty {
@@ -90,7 +110,16 @@ final class PrompterSession {
         }
         generation += 1
         let token = generation
+        ownedPreview = false
+        previewToken += 1
+        collapsed = false
         scroll.reset()
+        rowMetrics = []
+        pinOpeningLine = true
+        if resume, let saved = storedOffset() {
+            scroll.offset = saved
+            pinOpeningLine = false
+        }
         latchedPause = false
         hovering = false
         heardSpeech = false
@@ -99,14 +128,23 @@ final class PrompterSession {
         voiceDenied = false
         voiceGateOpen = false
         gate = VoiceGate()
+        noiseFloor = NoiseFloor()
         smoothedLevel = 0
         voiceLevel = 0
+        glowLevel = 0
         pendingCueID = nil
         currentCueID = currentParse().cues.first?.id
-        let countdown = AppModel.shared.settings.countdownEnabled
-        phase = countdown ? .countdown(3) : .live
-        PrompterController.instance?.presentationBegan()
-        if countdown {
+        store.snapshotSelected()
+        recordingSession = true
+        sessionStartedAt = Date()
+        let seconds = AppModel.shared.settings.countdownSeconds
+        phase = seconds > 0 ? .countdown(seconds) : .live
+        if upgrading {
+            PrompterController.instance?.syncTargets()
+        } else {
+            PrompterController.instance?.presentationBegan()
+        }
+        if seconds > 0 {
             Task { await countDown(token: token) }
         } else {
             beginLive()
@@ -118,17 +156,67 @@ final class PrompterSession {
             if restoreEditor { AppModel.shared.showEditor() }
             return
         }
+        parkProgress()
+        recordSessionIfNeeded()
         generation += 1
         phase = .idle
         latchedPause = false
         hovering = false
+        collapsed = false
+        ownedPreview = false
+        previewToken += 1
         silenceHint = nil
         voiceGateOpen = false
+        glowLevel = 0
         VoiceMonitor.shared.stop()
         PrompterController.instance?.presentationEnded()
         if restoreEditor {
             AppModel.shared.showEditor()
         }
+    }
+
+    func restart() {
+        guard phase == .live || countdownValue != nil else { return }
+        scroll.reset()
+        rowMetrics = []
+        pinOpeningLine = true
+        latchedPause = false
+    }
+
+    /// Keeps offset at the top until countdown is over and the panel has its final height.
+    /// Measured row positions are not used: they are often still the countdown window, or screen coordinates.
+    func holdOpeningLine(panelHeight: Double, targetHeight: Double) {
+        guard pinOpeningLine else { return }
+        scroll.offset = 0
+        scroll.overscroll = 0
+        scroll.velocity = 0
+        scroll.cueTarget = nil
+        let settled = phase == .live && panelHeight > 100 && abs(panelHeight - targetHeight) < 14
+        if settled {
+            pinOpeningLine = false
+        }
+    }
+
+    private func noteOpening() {
+        guard ProcessInfo.processInfo.environment["EYELINE_UITEST"] == "1" else { return }
+        let first = rowMetrics.first { !$0.text.isEmpty }
+        let line = [
+            "offset \(scroll.offset)",
+            "display \(scroll.displayOffset)",
+            "vel \(scroll.velocity)",
+            "cue \(scroll.cueTarget ?? -1)",
+            "pin \(pinOpeningLine)",
+            "panel \(panelHeight)",
+            "target \(AppModel.shared.settings.height)",
+            "viewport \(viewportHeight)",
+            "inset \(readingInset)",
+            "content \(scroll.contentHeight)",
+            "mode \(AppModel.shared.settings.scrollMode)",
+            "rows \(rowMetrics.count)",
+            "firstTop \(first?.top ?? -1)",
+            "first \(first?.text ?? "")",
+        ].joined(separator: " ")
+        try? line.write(toFile: "/tmp/eyeline-marker.txt", atomically: true, encoding: .utf8)
     }
 
     func pauseOrResume() {
@@ -195,12 +283,55 @@ final class PrompterSession {
         if paused { scroll.velocity = 0 }
     }
 
+    func collapse() {
+        guard phase == .live else { return }
+        collapsed = true
+        latchedPause = true
+        scroll.velocity = 0
+        PrompterController.instance?.syncTargets()
+    }
+
+    func expand() {
+        guard collapsed else { return }
+        collapsed = false
+        PrompterController.instance?.syncTargets()
+    }
+
+    /// Shows the real panel while Prompter or Appearance settings move, without starting a take.
+    func previewAppearance() {
+        if TourDriver.shared.active { return }
+        if phase == .idle {
+            ownedPreview = true
+            collapsed = false
+            latchedPause = true
+            recordingSession = false
+            glowLevel = 0.55
+            voiceLevel = 0.55
+            phase = .live
+            PrompterController.instance?.presentationBegan(hidingEditor: false)
+        } else if ownedPreview {
+            glowLevel = 0.55
+            layoutGeneration &+= 1
+            PrompterController.instance?.syncTargets()
+        } else if phase == .live {
+            layoutGeneration &+= 1
+            PrompterController.instance?.syncTargets()
+        }
+        guard ownedPreview else { return }
+        previewToken += 1
+        let token = previewToken
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            guard token == self.previewToken, self.ownedPreview, self.phase == .live else { return }
+            self.ownedPreview = false
+            self.stop(restoreEditor: false)
+        }
+    }
+
     func setHovering(_ value: Bool) {
         if !value, TourDriver.shared.lockHover { return }
         hovering = value
-        if value {
-            scroll.velocity = 0
-        }
+        chromeHot = value
     }
 
     func noteWheel(delta: Double, ended: Bool) {
@@ -237,21 +368,30 @@ final class PrompterSession {
         let raw: Double
         if TourDriver.shared.active, let preview = TourDriver.shared.previewLevel {
             raw = preview
+        } else if ownedPreview {
+            raw = 0.55
         } else if VoiceMonitor.shared.running {
             raw = normalizedVoiceLevel(rms: VoiceMonitor.shared.currentRMS(), gainBoost: settings.gainBoost)
         } else {
             raw = 0
         }
-        let tau = raw > smoothedLevel ? 0.03 : 0.14
-        let blend = dt <= 0 ? 1 : (1 - exp(-dt / tau))
-        smoothedLevel += (raw - smoothedLevel) * blend
-        voiceLevel = min(max(smoothedLevel, 0), 1)
-        if raw >= glowLevel {
+        let heard = noiseFloor.cleaned(level: raw, dt: dt, enabled: settings.noiseSuppression && !ownedPreview)
+        if ownedPreview || (TourDriver.shared.active && TourDriver.shared.previewLevel != nil) {
+            smoothedLevel = raw
+            voiceLevel = raw
             glowLevel = raw
         } else {
-            let decay = 1 - exp(-dt / 0.11)
-            glowLevel += (raw - glowLevel) * decay
-            if glowLevel < 0.012 { glowLevel = 0 }
+            let tau = heard > smoothedLevel ? 0.03 : 0.14
+            let blend = dt <= 0 ? 1 : (1 - exp(-dt / tau))
+            smoothedLevel += (heard - smoothedLevel) * blend
+            voiceLevel = min(max(smoothedLevel, 0), 1)
+            if heard >= glowLevel {
+                glowLevel = heard
+            } else {
+                let decay = 1 - exp(-dt / 0.11)
+                glowLevel += (heard - glowLevel) * decay
+                if glowLevel < 0.012 { glowLevel = 0 }
+            }
         }
 
         let driving = settings.voiceEnabled && VoiceMonitor.shared.running && !voiceDenied
@@ -278,7 +418,7 @@ final class PrompterSession {
             voiceGateOpen = false
         }
 
-        if hovering || latchedPause {
+        if latchedPause || collapsed || ownedPreview {
             scroll.velocity = 0
         }
         if manualHold > 0 {
@@ -286,8 +426,14 @@ final class PrompterSession {
         }
 
         let speed = desiredSpeed(settings: settings)
+        let advance = TextLayout.mayAdvance(isLive: phase == .live, holdingOpeningLine: pinOpeningLine) ? speed : 0
+        if !TextLayout.mayAdvance(isLive: phase == .live, holdingOpeningLine: pinOpeningLine) {
+            scroll.velocity = 0
+        }
         scroll.viewportHeight = viewportHeight
-        scroll.tick(dt: dt, desiredSpeed: speed, settleOverscroll: !scroll.dragging)
+        scroll.tick(dt: dt, desiredSpeed: advance, settleOverscroll: !scroll.dragging)
+        holdOpeningLine(panelHeight: panelHeight, targetHeight: settings.height)
+        noteOpening()
         if settings.loopScript, scroll.atEnd, speed > 0, !scroll.dragging, scroll.cueTarget == nil {
             scroll.offset = 0
         }
@@ -297,8 +443,11 @@ final class PrompterSession {
 
     private func beginLive() {
         phase = .live
+        collapsed = false
         PrompterController.instance?.syncTargets()
-        guard AppModel.shared.settings.voiceEnabled else { return }
+        let settings = AppModel.shared.settings
+        let wantsMic = settings.scrollMode == .voice || settings.noiseSuppression || (settings.adaptiveTempo && settings.scrollMode == .continuous)
+        guard wantsMic, !ownedPreview else { return }
         Task { await armVoice() }
     }
 
@@ -333,7 +482,8 @@ final class PrompterSession {
     }
 
     private func countDown(token: Int) async {
-        for value in [3, 2, 1] {
+        let seconds = max(AppModel.shared.settings.countdownSeconds, 1)
+        for value in stride(from: seconds, through: 1, by: -1) {
             if generation != token || phase == .idle { return }
             phase = .countdown(value)
             PrompterController.instance?.syncTargets()
@@ -345,15 +495,72 @@ final class PrompterSession {
 
     private func desiredSpeed(settings: PrompterSettings) -> Double {
         guard phase == .live else { return 0 }
-        if hovering || latchedPause || scroll.dragging || manualHold > 0 { return 0 }
-        if settings.voiceEnabled && !voiceDenied {
+        let paused = latchedPause || scroll.dragging || manualHold > 0 || collapsed || ownedPreview
+        if paused { return 0 }
+        if settings.scrollMode == .manual { return 0 }
+        if settings.scrollMode == .voice && !voiceDenied {
             if VoiceMonitor.shared.running {
-                return voiceGateOpen ? settings.speed : 0
+                return ScrollPolicy.pointsPerSecond(
+                    mode: .voice,
+                    base: settings.speed,
+                    voiceOpen: voiceGateOpen,
+                    paused: false,
+                    adaptive: settings.adaptiveTempo,
+                    level: voiceLevel
+                )
             }
-            // Keep still while the microphone starts. After it fails, fall through to a timer.
             if silenceHint == nil { return 0 }
+            return settings.speed
         }
-        return settings.speed
+        let mode: ScrollMode = settings.scrollMode == .voice ? .continuous : settings.scrollMode
+        return ScrollPolicy.pointsPerSecond(
+            mode: mode,
+            base: settings.speed,
+            voiceOpen: false,
+            paused: false,
+            adaptive: settings.adaptiveTempo,
+            level: voiceLevel
+        )
+    }
+
+    private func parkProgress() {
+        guard let id = AppModel.shared.scripts.selectedID else { return }
+        var map = UserDefaults.standard.dictionary(forKey: Self.resumeKey) as? [String: Double] ?? [:]
+        map[id.uuidString] = scroll.offset
+        UserDefaults.standard.set(map, forKey: Self.resumeKey)
+    }
+
+    func storedOffset() -> Double? {
+        guard let id = AppModel.shared.scripts.selectedID else { return nil }
+        let map = UserDefaults.standard.dictionary(forKey: Self.resumeKey) as? [String: Double]
+        guard let value = map?[id.uuidString], value > 8 else { return nil }
+        return value
+    }
+
+    private func recordSessionIfNeeded() {
+        guard recordingSession, let started = sessionStartedAt else {
+            recordingSession = false
+            sessionStartedAt = nil
+            return
+        }
+        recordingSession = false
+        sessionStartedAt = nil
+        let duration = max(0, Date().timeIntervalSince(started))
+        guard duration >= 1, let script = AppModel.shared.scripts.selected else { return }
+        let progress = scroll.maxOffset > 1 ? min(max(scroll.displayOffset / scroll.maxOffset, 0), 1) : 1
+        let words = TextLayout.wordCount(script.body)
+        let pace = HistoryLog.pace(words: words, progress: progress, duration: duration)
+        AppModel.shared.scripts.record(
+            SessionRecord(
+                scriptID: script.id,
+                scriptTitle: script.title,
+                startedAt: started,
+                endedAt: Date(),
+                duration: duration,
+                progress: progress,
+                averagePace: pace
+            )
+        )
     }
 
     private func moveCue(by delta: Int) {
